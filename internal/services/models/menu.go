@@ -1,0 +1,2415 @@
+package models
+
+// The model menu (`llm-provision models` on a terminal). A full-screen terminal UI built
+// with bubbletea and lipgloss:
+//   top     free space per disk, the reserve (editable), the GPU memory limits
+//   left    the models, grouped by type and family (both fold), with search, filter and sort
+//   right   help for the focused field, with this machine's numbers (below the list on narrow terminals)
+//   bottom  [Apply] [Update] [Quit], the pending changes, a message line, the keys
+// Apply leaves the menu and the caller downloads / moves / deletes. Update runs straight away: the menu closes,
+// the changed files are downloaded and new models added to the catalog, then the menu opens again.
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"llm-provisioner/internal/config"
+	"llm-provisioner/internal/env"
+	"llm-provisioner/internal/services/lemonade"
+	"llm-provisioner/internal/sys"
+)
+
+// ---- colours (256-colour palette; lipgloss drops them when NO_COLOR is set or the terminal has none) ----------
+
+var (
+	cGreen  = lipgloss.Color("113")
+	cYellow = lipgloss.Color("221")
+	cRed    = lipgloss.Color("203")
+	cCyan   = lipgloss.Color("81")
+	cMag    = lipgloss.Color("177")
+	cBlue   = lipgloss.Color("69")
+	cGrey   = lipgloss.Color("244")
+	cBorder = lipgloss.Color("240")
+	cText   = lipgloss.Color("252")
+	cCurBG  = lipgloss.Color("237")
+	cBlack  = lipgloss.Color("233")
+)
+
+func fg(c lipgloss.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+
+var (
+	stBorder = fg(cBorder)
+	stTitle  = fg(cCyan).Bold(true)
+	stHead   = fg(lipgloss.Color("255")).Bold(true)
+	stText   = fg(cText)
+	stDim    = fg(cGrey)
+	stVal    = fg(cCyan)
+	stOK     = fg(cGreen)
+	stWarn   = fg(cYellow)
+	stBad    = fg(cRed)
+	stMove   = fg(cBlue)
+	stAbl    = fg(cMag)
+	stKey    = fg(cYellow).Bold(true)
+	stFocus  = lipgloss.NewStyle().Background(cYellow).Foreground(cBlack).Bold(true)
+	stButton = lipgloss.NewStyle().Background(cGreen).Foreground(cBlack).Bold(true)
+)
+
+// ---- layout constants ----------------------------------------------------------------------------------------
+
+type colID int
+
+const (
+	colInst colID = iota
+	colModel
+	colDisk
+	colSize
+	colRAM
+	colSpeed
+	colCtx
+	colRank
+	nCols
+)
+
+var (
+	colNames = [nCols]string{"INST", "MODEL", "DISK", "SIZE", "RAM", "TOK/S", "CONTEXT", "RANK"}
+	colWidth = [nCols]int{4, 26, 6, 5, 5, 5, 7, 4}
+	colRight = [nCols]bool{false, false, false, true, true, true, true, true}
+)
+
+// sideMin is the terminal width from which the help panel sits beside the list.
+const sideMin = 128
+
+// focus areas
+const (
+	focList = iota
+	focApply
+	focUpdate
+	focQuit
+	focReserve
+)
+
+type itemKind int
+
+const (
+	itType itemKind = iota
+	itFamily
+	itModel
+)
+
+// item is one line of the list: a type heading, a family heading or a model (index into rows).
+type item struct {
+	kind             itemKind
+	typ, fam         string
+	row              int
+	count, installed int
+}
+
+type modal int
+
+const (
+	mdNone modal = iota
+	mdSearch
+	mdCtx
+	mdInput
+	mdFilter
+	mdApply
+	mdUpdate
+	mdQuit
+	mdEval
+)
+
+var typeOrder = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
+
+var typeLabel = map[string]string{"chat": "Chat", "stt": "Speech to text", "tts": "Voice (text to speech)",
+	"embedding": "Embeddings", "rerank": "Reranking", "audio": "Music and sound"}
+
+var sortNames = []string{"catalog order", "rank", "size", "memory", "speed", "name"}
+
+// filter: what the list shows. Ticked sets that are empty mean "all".
+type filter struct {
+	show                     int // 0 all, 1 installed, 2 not installed
+	fitOne, fitBoth, fitNone bool
+	minGB, maxGB             int // 0 = no limit
+	abl                      bool
+	types, fams              map[string]bool
+}
+
+func defaultFilter() filter {
+	return filter{fitOne: true, fitBoth: true, fitNone: true, abl: true, types: map[string]bool{}, fams: map[string]bool{}}
+}
+
+func (f filter) isDefault() bool {
+	return f.show == 0 && f.fitOne && f.fitBoth && f.fitNone && f.minGB == 0 && f.maxGB == 0 && f.abl && len(f.types) == 0 && len(f.fams) == 0
+}
+
+func on(set map[string]bool, k string) bool { return len(set) == 0 || set[k] }
+
+// toggle flips one entry of a ticked set (an empty set means all are ticked).
+func toggle(set map[string]bool, all []string, k string) {
+	if len(set) == 0 {
+		for _, a := range all {
+			set[a] = true
+		}
+	}
+	set[k] = !set[k]
+	n := 0
+	for _, a := range all {
+		if set[a] {
+			n++
+		}
+	}
+	if n == len(all) {
+		for a := range set {
+			delete(set, a)
+		}
+	}
+}
+
+type ctxOpt struct {
+	label string
+	val   int // 0 = type a number
+}
+
+type frow struct {
+	kind, key string // kind: show fitOne fitBoth fitNone min max abl head type famsearch fam ok clear
+}
+
+// updMsg is the answer of the update check.
+type updMsg struct {
+	changed []Changed
+	cands   []Candidate
+	err     error
+}
+
+type menu struct {
+	e       *env.Env
+	rows    []config.Model // working copy of the catalog (the choices)
+	orig    map[string]config.Model
+	raw     map[string]int // free GiB per disk now
+	total   map[string]int // size of each disk
+	hasData bool
+	reserve int
+
+	fold   map[string]bool // "t:<type>" / "f:<type>/<family>" -> folded
+	weight map[string]int  // installed + chosen models per type ("t:") and family: groups with more come first
+	items  []item
+	cur    int
+	top    int
+	col    colID
+	focus  int
+	md     modal
+	prevMd modal
+	msg    string
+
+	input    textinput.Model
+	inputFor string // ctx reserve min max famsearch
+	search   string
+	flt      filter
+	fcur     int
+	famQ     string
+	sortBy   int
+	ctxOpts  []ctxOpt
+	ctxCur   int
+
+	busy   bool
+	upd    []Changed
+	cands  []Candidate
+	updCur int
+	updSel map[int]bool
+	action string // apply | update | "" (quit)
+
+	evalIDs []string        // the eval screen: installed chat models
+	evalSel map[string]bool // ticked for eval
+	evalCur int
+	evalNow string // what a running eval is doing ("" = none)
+	ppl     bool   // the eval screen is the perplexity screen (p)
+	w, h    int
+	listH   int
+}
+
+func typeOf(r config.Model) string {
+	if r.Type == "" {
+		return "chat"
+	}
+	return r.Type
+}
+
+func famOf(r config.Model) string {
+	if r.Family == "" {
+		return "Other"
+	}
+	return r.Family
+}
+
+func famKey(t, f string) string { return "f:" + t + "/" + f }
+
+func isAbl(r config.Model) bool {
+	u := strings.ToUpper(r.ID + " " + name(r) + " " + r.Description)
+	return strings.Contains(u, "ABLITERATED") || strings.Contains(u, "UNCENSORED") || strings.HasPrefix(r.ID, "abl-")
+}
+
+func newMenu(e *env.Env) *menu {
+	m := &menu{e: e, rows: append([]config.Model(nil), e.O.Catalog...), orig: map[string]config.Model{},
+		raw: map[string]int{}, total: map[string]int{}, fold: map[string]bool{}, reserve: e.O.ReserveGB,
+		flt: defaultFilter(), updSel: map[int]bool{}}
+	for _, r := range m.rows {
+		m.orig[r.ID] = r
+	}
+	for _, d := range []string{"system", "data"} {
+		if r, err := root(e, d); err == nil {
+			m.total[d], m.raw[d] = sys.DiskGiB(r)
+			if d == "data" {
+				m.hasData = true
+			}
+		}
+	}
+	for _, r := range m.rows { // families with nothing installed or chosen start folded
+		k := famKey(typeOf(r), famOf(r))
+		if _, ok := m.fold[k]; !ok {
+			m.fold[k] = true
+		}
+		if r.Install || recordedDisk(r.ID) != "" {
+			m.fold[k] = false
+		}
+	}
+	m.input = textinput.New()
+	m.input.CharLimit = 9
+	m.weigh()
+	m.rebuild()
+	for i, it := range m.items { // start on the first model
+		if it.kind == itModel {
+			m.cur = i
+			break
+		}
+	}
+	return m
+}
+
+// weigh counts the installed and chosen models per type and family. It runs when the menu opens and after an
+// update, not on every tick, so the list does not jump while you choose.
+func (m *menu) weigh() {
+	m.weight = map[string]int{}
+	for _, r := range m.rows {
+		if r.Install || recordedDisk(r.ID) != "" {
+			m.weight["t:"+typeOf(r)]++
+			m.weight[famKey(typeOf(r), famOf(r))]++
+		}
+	}
+}
+
+// ---- the list -------------------------------------------------------------------------------------------------
+
+func (m *menu) narrowed() bool { return strings.TrimSpace(m.search) != "" || !m.flt.isDefault() }
+
+// fit tells where a model runs at its chosen context: setOne, setBoth or setNever.
+func (m *menu) fit(r config.Model) string {
+	if kvKnown(r) {
+		_, s := pickSet(m.e, r, modelOpts(m.e, r))
+		return s
+	}
+	switch {
+	case r.RAMGiB <= m.e.HW.GTT && !r.NeedsDGPU:
+		return setOne
+	case m.e.HW.HaveDGPU && r.RAMGiB <= bestLimit(m.e):
+		return setBoth
+	}
+	return setNever
+}
+
+func (m *menu) passes(r config.Model) bool {
+	if s := strings.ToLower(strings.TrimSpace(m.search)); s != "" {
+		hay := strings.ToLower(r.ID + " " + r.Description + " " + famOf(r) + " " + name(r))
+		if !strings.Contains(hay, s) {
+			return false
+		}
+	}
+	f := m.flt
+	if (f.show == 1 && !r.Install) || (f.show == 2 && r.Install) {
+		return false
+	}
+	switch m.fit(r) {
+	case setOne:
+		if !f.fitOne {
+			return false
+		}
+	case setBoth:
+		if !f.fitBoth {
+			return false
+		}
+	default:
+		if !f.fitNone {
+			return false
+		}
+	}
+	if (f.minGB > 0 && r.SizeGB < f.minGB) || (f.maxGB > 0 && r.SizeGB > f.maxGB) {
+		return false
+	}
+	if !f.abl && isAbl(r) {
+		return false
+	}
+	return on(f.types, typeOf(r)) && on(f.fams, famOf(r))
+}
+
+func (m *menu) typeList() []string {
+	seen := map[string]bool{}
+	var l []string
+	for _, t := range typeOrder {
+		seen[t] = true
+		l = append(l, t)
+	}
+	var extra []string
+	for _, r := range m.rows {
+		if t := typeOf(r); !seen[t] {
+			seen[t] = true
+			extra = append(extra, t)
+		}
+	}
+	sort.Strings(extra)
+	l = append(l, extra...)
+	sort.SliceStable(l, func(i, j int) bool { return m.weight["t:"+l[i]] > m.weight["t:"+l[j]] })
+	return l
+}
+
+func (m *menu) famList() []string {
+	seen := map[string]bool{}
+	var l []string
+	for _, r := range m.rows {
+		if f := famOf(r); !seen[f] {
+			seen[f] = true
+			l = append(l, f)
+		}
+	}
+	sort.Slice(l, func(i, j int) bool { return strings.ToLower(l[i]) < strings.ToLower(l[j]) })
+	return l
+}
+
+func rankNum(r config.Model) int {
+	n := 0
+	for _, c := range r.Rank {
+		if c < '0' || c > '9' {
+			break
+		}
+		n = n*10 + int(c-'0')
+	}
+	if n == 0 {
+		return 999
+	}
+	return n
+}
+
+func (m *menu) sortRows(l []int) {
+	less := func(a, b config.Model) bool { return false }
+	switch sortNames[m.sortBy] {
+	case "rank":
+		less = func(a, b config.Model) bool { return rankNum(a) < rankNum(b) }
+	case "size":
+		less = func(a, b config.Model) bool { return a.SizeGB < b.SizeGB }
+	case "memory":
+		less = func(a, b config.Model) bool { return ramShown(a) < ramShown(b) }
+	case "speed":
+		less = func(a, b config.Model) bool { return a.SpeedTPS > b.SpeedTPS }
+	case "name":
+		less = func(a, b config.Model) bool { return strings.ToLower(a.ID) < strings.ToLower(b.ID) }
+	}
+	sort.SliceStable(l, func(i, j int) bool { return less(m.rows[l[i]], m.rows[l[j]]) })
+}
+
+// rebuild makes the visible list from the rows, the folds, the search, the filter and the sort. The cursor stays
+// on the same line when that line is still there.
+func (m *menu) rebuild() {
+	var keep item
+	hadCur := m.cur >= 0 && m.cur < len(m.items)
+	if hadCur {
+		keep = m.items[m.cur]
+	}
+	act := m.narrowed()
+	byType := map[string]map[string][]int{}
+	for i, r := range m.rows {
+		if !m.passes(r) {
+			continue
+		}
+		t, f := typeOf(r), famOf(r)
+		if byType[t] == nil {
+			byType[t] = map[string][]int{}
+		}
+		byType[t][f] = append(byType[t][f], i)
+	}
+	m.items = nil
+	for _, t := range m.typeList() {
+		fams := byType[t]
+		n := 0
+		for _, l := range fams {
+			n += len(l)
+		}
+		if n == 0 {
+			continue // a type without models (or without matches) is hidden
+		}
+		inst := 0
+		for _, l := range fams {
+			for _, i := range l {
+				if m.rows[i].Install {
+					inst++
+				}
+			}
+		}
+		m.items = append(m.items, item{kind: itType, typ: t, count: n, installed: inst})
+		if m.fold["t:"+t] && !act {
+			continue
+		}
+		var names []string
+		for f := range fams {
+			names = append(names, f)
+		}
+		sort.Slice(names, func(i, j int) bool {
+			wi, wj := m.weight[famKey(t, names[i])], m.weight[famKey(t, names[j])]
+			if wi != wj {
+				return wi > wj // the family with the most installed and chosen models first
+			}
+			return strings.ToLower(names[i]) < strings.ToLower(names[j])
+		})
+		for _, f := range names {
+			l := fams[f]
+			fi := 0
+			for _, i := range l {
+				if m.rows[i].Install {
+					fi++
+				}
+			}
+			m.items = append(m.items, item{kind: itFamily, typ: t, fam: f, count: len(l), installed: fi})
+			if m.fold[famKey(t, f)] && !act {
+				continue
+			}
+			m.sortRows(l)
+			for _, i := range l {
+				m.items = append(m.items, item{kind: itModel, typ: t, fam: f, row: i})
+			}
+		}
+	}
+	if hadCur {
+		for i, it := range m.items {
+			if it.kind == keep.kind && it.typ == keep.typ && it.fam == keep.fam && (it.kind != itModel || it.row == keep.row) {
+				m.cur = i
+				return
+			}
+		}
+	}
+	if m.cur >= len(m.items) {
+		m.cur = len(m.items) - 1
+	}
+	if m.cur < 0 {
+		m.cur = 0
+	}
+}
+
+func (m *menu) curItem() (item, bool) {
+	if m.focus != focList || m.cur < 0 || m.cur >= len(m.items) {
+		return item{}, false
+	}
+	return m.items[m.cur], true
+}
+
+func (m *menu) curModel() (*config.Model, bool) {
+	it, ok := m.curItem()
+	if !ok || it.kind != itModel {
+		return nil, false
+	}
+	return &m.rows[it.row], true
+}
+
+func (m *menu) foldKey(it item) string {
+	if it.kind == itType {
+		return "t:" + it.typ
+	}
+	return famKey(it.typ, it.fam)
+}
+
+func (m *menu) setFold(it item, folded bool) {
+	if m.narrowed() {
+		m.msg = "folding is off while a search or filter is active"
+		return
+	}
+	m.fold[m.foldKey(it)] = folded
+	m.rebuild()
+}
+
+func (m *menu) foldAll() {
+	if m.narrowed() {
+		m.msg = "folding is off while a search or filter is active"
+		return
+	}
+	open := false
+	for _, it := range m.items {
+		if it.kind == itFamily && !m.fold[m.foldKey(it)] {
+			open = true
+		}
+	}
+	for _, r := range m.rows {
+		m.fold[famKey(typeOf(r), famOf(r))] = open
+	}
+	m.rebuild()
+	if open { // keep the cursor on a heading
+		for i, it := range m.items {
+			if it.kind == itFamily {
+				m.cur = i
+				break
+			}
+		}
+	}
+}
+
+// ---- disk space -------------------------------------------------------------------------------------------------
+
+// left returns the GB left on each disk (after the reserve) once the current choices are applied.
+func (m *menu) left() map[string]int {
+	l := map[string]int{}
+	for k, v := range m.raw {
+		l[k] = v - m.reserve
+	}
+	for _, r := range m.rows {
+		was := recordedDisk(r.ID)
+		if r.Install && was != diskOf(r) {
+			l[diskOf(r)] -= r.SizeGB
+		}
+		if was != "" && (!r.Install || was != diskOf(r)) {
+			l[was] += r.SizeGB
+		}
+	}
+	return l
+}
+
+// ---- changes ----------------------------------------------------------------------------------------------------
+
+type change struct {
+	sign  string
+	style lipgloss.Style
+	text  string
+	gb    int
+}
+
+// rowChange is the pending change of one model ("" sign = none).
+func (m *menu) rowChange(r config.Model) change {
+	was := recordedDisk(r.ID)
+	switch {
+	case r.Install && was == "":
+		return change{"+", stOK, fmt.Sprintf("%s (%d GB) on the %s disk", r.ID, r.SizeGB, diskOf(r)), r.SizeGB}
+	case r.Install && was != diskOf(r):
+		return change{"→", stMove, fmt.Sprintf("%s: %s disk → %s disk (%d GB)", r.ID, was, diskOf(r), r.SizeGB), r.SizeGB}
+	case !r.Install && was != "":
+		return change{"−", stBad, fmt.Sprintf("%s (%d GB on the %s disk)", r.ID, r.SizeGB, was), r.SizeGB}
+	case r.ContextSize != m.orig[r.ID].ContextSize:
+		return change{"*", stVal, fmt.Sprintf("%s: context %s", r.ID, short(ctxOf(r))), 0}
+	}
+	return change{}
+}
+
+func (m *menu) changes() (add, move, del, ctx []change) {
+	for _, r := range m.rows {
+		c := m.rowChange(r)
+		switch c.sign {
+		case "+":
+			add = append(add, c)
+		case "→":
+			move = append(move, c)
+		case "−":
+			del = append(del, c)
+		case "*":
+			ctx = append(ctx, c)
+		}
+	}
+	return
+}
+
+// pending: something differs from the config file (choices or the reserve).
+func (m *menu) pending() bool {
+	if m.reserve != m.e.O.ReserveGB {
+		return true
+	}
+	for _, r := range m.rows {
+		o := m.orig[r.ID]
+		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper {
+			return true
+		}
+	}
+	return false
+}
+
+// ---- actions ----------------------------------------------------------------------------------------------------
+
+func (m *menu) toggleInstall() {
+	r, ok := m.curModel()
+	if !ok {
+		m.msg = "move the cursor to a model first"
+		return
+	}
+	if !r.Install { // refuse a choice that the apply step would skip
+		switch {
+		case !fitsMachine(m.e, *r):
+			need, limit, _ := selectable(m.e, *r)
+			m.msg = fmt.Sprintf("%s needs about %d GiB of GPU memory; this machine's limit is %d GiB", r.ID, need, limit)
+			return
+		case r.NeedsDGPU && !m.e.HW.HaveDGPU:
+			m.msg = r.ID + " needs the external GPU, which is not present"
+			return
+		case backendMissing(m.e, *r) != "":
+			m.msg = backendMissing(m.e, *r)
+			return
+		case diskOf(*r) == "data" && !m.hasData:
+			m.msg = "this model is set to the second disk, but none is set up (press d for the system disk)"
+			return
+		}
+	}
+	r.Install = !r.Install
+	if l := m.left(); r.Install && l[diskOf(*r)] < 0 {
+		r.Install = false
+		m.msg = fmt.Sprintf("not enough space on the %s disk (%d GB needed, %d GB left after the %d GB reserve)", diskOf(*r), r.SizeGB, l[diskOf(*r)]+r.SizeGB, m.reserve)
+		return
+	}
+	m.rebuild()
+}
+
+func (m *menu) toggleDisk() {
+	r, ok := m.curModel()
+	if !ok {
+		m.msg = "move the cursor to a model first"
+		return
+	}
+	if !m.hasData {
+		m.msg = "no second disk is set up (sudo llm-provision setup, Storage)"
+		return
+	}
+	if pulled(*r) {
+		m.msg = r.ID + " is downloaded by Lemonade itself (into its own folder): no disk choice"
+		return
+	}
+	old := r.Disk
+	if diskOf(*r) == "system" {
+		r.Disk = "data"
+	} else {
+		r.Disk = "system"
+	}
+	if l := m.left(); r.Install && l[diskOf(*r)] < 0 {
+		r.Disk = old
+		m.msg = "not enough space on that disk"
+	}
+}
+
+func (m *menu) ctxOptions(r config.Model) []ctxOpt {
+	var l []ctxOpt
+	seen := map[int]bool{}
+	add := func(label string, v int) {
+		if v > 0 && !seen[v] && (r.NativeCtx == 0 || v <= r.NativeCtx) {
+			seen[v] = true
+			l = append(l, ctxOpt{label, v})
+		}
+	}
+	add("recommended", r.Options.Ctx)
+	add("tested with a real prompt", r.TestedCtx)
+	if kvKnown(r) {
+		add("largest on the iGPU alone", maxCtx(r, limitOne(m.e)))
+		if b, ok := limitBoth(m.e); ok {
+			add("largest on both GPUs", maxCtx(r, b))
+		}
+	}
+	add("the model's maximum", r.NativeCtx)
+	return append(l, ctxOpt{"type a number", 0})
+}
+
+func (m *menu) openCtx() {
+	r, ok := m.curModel()
+	if !ok {
+		m.msg = "move the cursor to a model first"
+		return
+	}
+	m.col = colCtx
+	m.ctxOpts, m.ctxCur = m.ctxOptions(*r), 0
+	for i, o := range m.ctxOpts {
+		if o.val == ctxOf(*r) {
+			m.ctxCur = i
+		}
+	}
+	m.md = mdCtx
+}
+
+// setCtx sets the context of the current model (n = the recommended value clears the override).
+func (m *menu) setCtx(n int) {
+	r, ok := m.curModel()
+	if !ok {
+		return
+	}
+	switch {
+	case n < 2048:
+		m.msg = "context must be a number of tokens (at least 2048)"
+		return
+	case r.NativeCtx > 0 && n > r.NativeCtx:
+		m.msg = fmt.Sprintf("the model supports at most %d tokens", r.NativeCtx)
+		return
+	}
+	r.ContextSize = n
+	if n == r.Options.Ctx {
+		r.ContextSize = 0
+	}
+	if kvKnown(*r) {
+		if _, set := pickSet(m.e, *r, modelOpts(m.e, *r)); set == setNever {
+			m.msg = fmt.Sprintf("about %d GiB needed at this context, more than the %d GiB this machine can give: it may fail to load", int(memAt(*r, n)+0.999), bestLimit(m.e))
+		}
+	}
+}
+
+func (m *menu) openInput(kind, val string) {
+	m.inputFor = kind
+	m.input.SetValue(val)
+	m.input.CursorEnd()
+	m.input.Focus()
+	m.prevMd = m.md
+	m.md = mdInput
+}
+
+func (m *menu) startUpdate() (tea.Model, tea.Cmd) {
+	m.busy = true
+	m.msg = "checking Hugging Face: changed files of installed models, new models from the trusted publishers ..."
+	return m, m.checkUpdates
+}
+
+func (m *menu) checkUpdates() tea.Msg {
+	c, err := FindCandidates(m.e)
+	return updMsg{ChangedModels(m.e), c, err}
+}
+
+// ---- keys -------------------------------------------------------------------------------------------------------
+
+func (m *menu) Init() tea.Cmd { return tickEval() }
+
+func (m *menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch k := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = k.Width, k.Height
+		return m, nil
+	case evalTick:
+		m.onEvalTick()
+		return m, tickEval()
+	case updMsg:
+		m.busy, m.msg = false, ""
+		if k.err != nil {
+			m.msg = "update check failed: " + k.err.Error()
+		}
+		m.upd, m.cands, m.updCur, m.updSel = nil, k.cands, 0, map[int]bool{}
+		for _, c := range k.changed {
+			if !c.Unknown {
+				m.updSel[len(m.upd)] = true
+			}
+			m.upd = append(m.upd, c)
+		}
+		m.md = mdUpdate
+		return m, nil
+	case tea.KeyMsg:
+		if k.String() == "ctrl+c" {
+			m.action = ""
+			return m, tea.Quit
+		}
+		if m.busy {
+			return m, nil
+		}
+		switch m.md {
+		case mdSearch:
+			return m.keySearch(k)
+		case mdCtx:
+			return m.keyCtx(k)
+		case mdInput:
+			return m.keyInput(k, msg)
+		case mdFilter:
+			return m.keyFilter(k)
+		case mdEval:
+			return m.keyEval(k)
+		case mdApply:
+			switch k.String() {
+			case "y", "enter":
+				if now := EvalRunning(); now != "" {
+					m.md = mdNone
+					m.msg = "eval / perplexity is running (" + now + "): apply restarts Lemonade; wait for it or stop it (" + stopHint + ")"
+					return m, nil
+				}
+				m.action = "apply"
+				return m, tea.Quit
+			case "n", "esc", "q":
+				m.md = mdNone
+			}
+			return m, nil
+		case mdUpdate:
+			return m.keyUpdate(k)
+		case mdQuit:
+			switch k.String() {
+			case "a", "enter":
+				m.md = mdApply
+			case "d":
+				m.action = ""
+				return m, tea.Quit
+			case "esc", "n", "q":
+				m.md = mdNone
+			}
+			return m, nil
+		}
+		return m.keyMain(k)
+	}
+	return m, nil
+}
+
+func (m *menu) quit() (tea.Model, tea.Cmd) {
+	if m.pending() {
+		m.md = mdQuit
+		return m, nil
+	}
+	m.action = ""
+	return m, tea.Quit
+}
+
+// tab moves through the fields of the row, then the buttons, then the reserve.
+func (m *menu) tab(d int) {
+	n := int(nCols) + 4
+	pos := int(m.col)
+	switch m.focus {
+	case focApply:
+		pos = int(nCols)
+	case focUpdate:
+		pos = int(nCols) + 1
+	case focQuit:
+		pos = int(nCols) + 2
+	case focReserve:
+		pos = int(nCols) + 3
+	}
+	pos = (pos + d + n) % n
+	switch {
+	case pos < int(nCols):
+		m.focus, m.col = focList, colID(pos)
+	case pos == int(nCols):
+		m.focus = focApply
+	case pos == int(nCols)+1:
+		m.focus = focUpdate
+	case pos == int(nCols)+2:
+		m.focus = focQuit
+	default:
+		m.focus = focReserve
+	}
+}
+
+func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.msg = ""
+	it, haveItem := m.curItem()
+	page := max(m.listH-1, 1)
+	switch k.String() {
+	case "q", "esc":
+		return m.quit()
+	case "up", "k":
+		if m.focus != focList {
+			m.focus = focList
+		} else if m.cur > 0 {
+			m.cur--
+		}
+	case "down", "j":
+		if m.focus == focList {
+			if m.cur < len(m.items)-1 {
+				m.cur++
+			} else {
+				m.focus = focApply
+			}
+		}
+	case "pgdown":
+		m.cur = min(m.cur+page, len(m.items)-1)
+	case "pgup":
+		m.cur = max(m.cur-page, 0)
+	case "home", "g":
+		m.cur = 0
+	case "end", "G":
+		m.cur = len(m.items) - 1
+	case "left":
+		switch {
+		case m.focus == focUpdate || m.focus == focQuit:
+			m.focus--
+		case m.focus != focList:
+		case haveItem && it.kind != itModel:
+			m.setFold(it, true)
+		case m.col > 0:
+			m.col--
+		}
+	case "right", "l":
+		switch {
+		case m.focus == focApply || m.focus == focUpdate:
+			m.focus++
+		case m.focus != focList:
+		case haveItem && it.kind != itModel:
+			m.setFold(it, false)
+		case m.col < nCols-1:
+			m.col++
+		}
+	case "tab":
+		m.tab(1)
+	case "shift+tab":
+		m.tab(-1)
+	case "enter":
+		switch m.focus {
+		case focApply:
+			m.md = mdApply
+		case focUpdate:
+			return m.startUpdate()
+		case focQuit:
+			return m.quit()
+		case focReserve:
+			m.openInput("reserve", strconv.Itoa(m.reserve))
+		default:
+			if !haveItem {
+				break
+			}
+			if it.kind != itModel {
+				m.setFold(it, !m.fold[m.foldKey(it)])
+				break
+			}
+			switch m.col {
+			case colInst:
+				m.toggleInstall()
+			case colDisk:
+				m.toggleDisk()
+			case colCtx:
+				m.openCtx()
+			default:
+				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, DISK and CONTEXT"
+			}
+		}
+	case " ", "x":
+		if haveItem && it.kind != itModel {
+			m.setFold(it, !m.fold[m.foldKey(it)])
+		} else {
+			m.toggleInstall()
+		}
+	case "d":
+		m.toggleDisk()
+	case "h":
+		m.toggleHelper()
+	case "e":
+		m.ppl = false
+		m.openEval()
+	case "p":
+		m.openPerplexity()
+	case "c":
+		m.openCtx()
+	case "a":
+		m.md = mdApply
+	case "u":
+		return m.startUpdate()
+	case "r":
+		m.focus = focReserve
+		m.openInput("reserve", strconv.Itoa(m.reserve))
+	case "/":
+		m.focus = focList
+		m.md = mdSearch
+	case "f":
+		m.md, m.fcur = mdFilter, 0
+	case "s":
+		m.sortBy = (m.sortBy + 1) % len(sortNames)
+		m.rebuild()
+		m.msg = "sorted by " + sortNames[m.sortBy]
+	case "z":
+		m.foldAll()
+	}
+	return m, nil
+}
+
+func (m *menu) keySearch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.Type {
+	case tea.KeyEnter:
+		m.md = mdNone
+		for i, it := range m.items { // to the first match
+			if it.kind == itModel {
+				m.cur = i
+				break
+			}
+		}
+		return m, nil
+	case tea.KeyEsc:
+		m.search, m.md = "", mdNone
+	case tea.KeyBackspace:
+		if r := []rune(m.search); len(r) > 0 {
+			m.search = string(r[:len(r)-1])
+		}
+	case tea.KeyRunes, tea.KeySpace:
+		m.search += string(k.Runes)
+	default:
+		return m, nil
+	}
+	m.rebuild()
+	return m, nil
+}
+
+func (m *menu) keyCtx(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch s := k.String(); {
+	case s == "up" || s == "k":
+		if m.ctxCur > 0 {
+			m.ctxCur--
+		}
+	case s == "down" || s == "j":
+		if m.ctxCur < len(m.ctxOpts)-1 {
+			m.ctxCur++
+		}
+	case s == "enter":
+		o := m.ctxOpts[m.ctxCur]
+		if o.val == 0 {
+			r, _ := m.curModel()
+			m.openInput("ctx", strconv.Itoa(ctxOf(*r)))
+			return m, nil
+		}
+		m.md = mdNone
+		m.setCtx(o.val)
+	case s == "esc" || s == "q":
+		m.md = mdNone
+	case len(s) == 1 && s[0] >= '0' && s[0] <= '9': // typing a number opens the field
+		m.openInput("ctx", s)
+	}
+	return m, nil
+}
+
+func (m *menu) keyInput(k tea.KeyMsg, msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch k.Type {
+	case tea.KeyEsc:
+		m.md = m.prevMd
+		if m.md == mdCtx {
+			m.md = mdNone
+		}
+		return m, nil
+	case tea.KeyEnter:
+		v := strings.TrimSpace(strings.ReplaceAll(m.input.Value(), "_", ""))
+		n, err := strconv.Atoi(v)
+		back := m.prevMd
+		if back == mdCtx {
+			back = mdNone
+		}
+		m.md = back
+		switch m.inputFor {
+		case "ctx":
+			if err != nil {
+				m.msg = "context must be a number of tokens"
+				return m, nil
+			}
+			if n == 0 {
+				r, _ := m.curModel()
+				n = r.Options.Ctx
+			}
+			m.setCtx(n)
+		case "reserve":
+			if err != nil || n < 0 || n > 10000 {
+				m.msg = "the reserve is a number of GB (0 to 10000)"
+				return m, nil
+			}
+			m.reserve = n
+			for d, l := range m.left() {
+				if l < 0 {
+					m.msg = fmt.Sprintf("with a %d GB reserve the chosen models do not fit on the %s disk (%d GB short): untick some", n, d, -l)
+				}
+			}
+		case "min", "max":
+			if err != nil || n < 0 {
+				n = 0
+			}
+			if m.inputFor == "min" {
+				m.flt.minGB = n
+			} else {
+				m.flt.maxGB = n
+			}
+			m.rebuild()
+		case "famsearch":
+			m.famQ = strings.TrimSpace(m.input.Value())
+		}
+		return m, nil
+	}
+	var c tea.Cmd
+	m.input, c = m.input.Update(msg)
+	return m, c
+}
+
+func (m *menu) filterRows() []frow {
+	l := []frow{{"show", ""}, {"fitOne", ""}, {"fitBoth", ""}, {"fitNone", ""}, {"min", ""}, {"max", ""}, {"abl", ""}, {"head", "Type"}}
+	for _, t := range m.typeList() {
+		for _, r := range m.rows {
+			if typeOf(r) == t {
+				l = append(l, frow{"type", t})
+				break
+			}
+		}
+	}
+	l = append(l, frow{"famsearch", ""})
+	q := strings.ToLower(m.famQ)
+	for _, f := range m.famList() {
+		if q == "" || strings.Contains(strings.ToLower(f), q) {
+			l = append(l, frow{"fam", f})
+		}
+	}
+	return append(l, frow{"ok", ""}, frow{"clear", ""})
+}
+
+func (m *menu) keyFilter(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	rows := m.filterRows()
+	m.fcur = min(m.fcur, len(rows)-1)
+	switch k.String() {
+	case "up", "k":
+		for m.fcur > 0 {
+			m.fcur--
+			if rows[m.fcur].kind != "head" {
+				break
+			}
+		}
+	case "down", "j":
+		for m.fcur < len(rows)-1 {
+			m.fcur++
+			if rows[m.fcur].kind != "head" {
+				break
+			}
+		}
+	case "esc", "f", "q":
+		m.md = mdNone
+	case "/":
+		m.fcur = 0
+		for i, r := range rows {
+			if r.kind == "famsearch" {
+				m.fcur = i
+			}
+		}
+		m.openInput("famsearch", m.famQ)
+	case "left", "right", " ", "x", "enter":
+		f := &m.flt
+		switch r := rows[m.fcur]; r.kind {
+		case "show":
+			if k.String() == "left" {
+				f.show = (f.show + 2) % 3
+			} else {
+				f.show = (f.show + 1) % 3
+			}
+		case "fitOne":
+			f.fitOne = !f.fitOne
+		case "fitBoth":
+			f.fitBoth = !f.fitBoth
+		case "fitNone":
+			f.fitNone = !f.fitNone
+		case "abl":
+			f.abl = !f.abl
+		case "min":
+			m.openInput("min", strconv.Itoa(f.minGB))
+		case "max":
+			m.openInput("max", strconv.Itoa(f.maxGB))
+		case "type":
+			toggle(f.types, m.typeList(), r.key)
+		case "fam":
+			toggle(f.fams, m.famList(), r.key)
+		case "famsearch":
+			m.openInput("famsearch", m.famQ)
+		case "ok":
+			m.md = mdNone
+		case "clear":
+			m.flt, m.famQ = defaultFilter(), ""
+		}
+		m.rebuild()
+	}
+	return m, nil
+}
+
+func (m *menu) keyUpdate(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	n := len(m.upd) + len(m.cands)
+	switch k.String() {
+	case "up", "k":
+		if m.updCur > 0 {
+			m.updCur--
+		}
+	case "down", "j":
+		if m.updCur < n-1 {
+			m.updCur++
+		}
+	case " ", "x":
+		if m.updCur < len(m.upd) && m.upd[m.updCur].Unknown {
+			m.msg = "this model was downloaded before file ids were recorded: changes cannot be detected"
+			break
+		}
+		if n > 0 {
+			m.updSel[m.updCur] = !m.updSel[m.updCur]
+		}
+	case "enter":
+		for _, v := range m.updSel {
+			if v {
+				m.action = "update"
+				return m, tea.Quit
+			}
+		}
+		m.md, m.msg = mdNone, "nothing was ticked: no update"
+	case "esc", "q":
+		m.md = mdNone
+	}
+	return m, nil
+}
+
+// ---- drawing helpers ----------------------------------------------------------------------------------------
+
+// fit pads or cuts s (which may hold colour codes) to exactly n columns.
+func fitW(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if lipgloss.Width(s) > n {
+		s = ansi.Truncate(s, n, "…")
+	}
+	return s + strings.Repeat(" ", n-lipgloss.Width(s))
+}
+
+func cell(s string, w int, right bool) string {
+	if len([]rune(s)) > w {
+		s = string([]rune(s)[:w-1]) + "…"
+	}
+	if right {
+		return strings.Repeat(" ", w-lipgloss.Width(s)) + s
+	}
+	return s + strings.Repeat(" ", w-lipgloss.Width(s))
+}
+
+func hl(n int) string { return strings.Repeat("─", max(n, 0)) }
+
+// seg is a border piece of width n with a title: "─ Title ─────".
+func seg(title string, n int) string {
+	if n < 4 {
+		return hl(n)
+	}
+	t := fitW(title, min(lipgloss.Width(title), n-3))
+	return "─ " + t + " " + hl(n-3-lipgloss.Width(t))
+}
+
+// wrap breaks text into lines of width n.
+func wrap(text string, n int) []string {
+	return strings.Split(lipgloss.NewStyle().Width(max(n, 10)).Render(text), "\n")
+}
+
+func ctxStr(n int) string {
+	if n == 0 {
+		return "-"
+	}
+	return short(n)
+}
+
+func gib(v float64) string { return fmt.Sprintf("%d GiB", int(v+0.999)) }
+
+func (m *menu) setName(s string) string {
+	switch s {
+	case setOne:
+		return "iGPU alone"
+	case setBoth:
+		return "both GPUs"
+	}
+	return "does not fit"
+}
+
+func (m *menu) setStyle(s string) lipgloss.Style {
+	switch s {
+	case setOne:
+		return stOK
+	case setBoth:
+		return stWarn
+	}
+	return stBad
+}
+
+func rankStyle(r config.Model) lipgloss.Style {
+	switch n := rankNum(r); {
+	case n <= 3:
+		return stOK
+	case n <= 7:
+		return stWarn
+	case n < 999:
+		return stBad
+	}
+	return stDim
+}
+
+func speedText(r config.Model) string {
+	switch {
+	case r.SpeedTPS == 0:
+		return "?"
+	case r.SpeedEst:
+		return fmt.Sprintf("~%.0f", r.SpeedTPS)
+	}
+	return fmt.Sprintf("%.0f", r.SpeedTPS)
+}
+
+// ---- the screen ---------------------------------------------------------------------------------------------
+
+func (m *menu) View() string {
+	if m.action != "" {
+		return ""
+	}
+	w, h := m.w, m.h
+	if w == 0 {
+		w, h = 140, 44
+	}
+	if w < 80 || h < 20 {
+		return fmt.Sprintf("The terminal is %dx%d; the model menu needs at least 80x20. Make the window larger (q quits).", w, h)
+	}
+	B := stBorder.Render
+	inner := w - 2
+	side := w >= sideMin
+	rw := 0
+	if side {
+		rw = min(60, max(46, inner/3))
+	}
+	lw := inner
+	if side {
+		lw = inner - rw - 1
+	}
+	bodyH := h - 9
+	helpTitle, helpText := m.help()
+	var out []string
+	out = append(out, B("┌")+stTitle.Render(" llm-provision ")+B("─ ")+stHead.Render("Models")+" "+B(hl(inner-24)+"┐"))
+	out = append(out, B("│")+fitW(" "+m.statusLine(), inner)+B("│"))
+	out = append(out, B("│")+fitW(" "+m.apiLine(), inner)+B("│"))
+	if side {
+		out = append(out, B("├"+seg(m.leftTitle(), lw)+"┬"+seg(helpTitle, rw)+"┤"))
+		m.listH = bodyH
+		L := m.leftLines(lw, bodyH)
+		R := m.helpLines(helpText, rw, bodyH)
+		for i := 0; i < bodyH; i++ {
+			out = append(out, B("│")+fitW(L[i], lw)+B("│")+fitW(R[i], rw)+B("│"))
+		}
+		out = append(out, B("├"+hl(lw)+"┴"+hl(rw)+"┤"))
+	} else {
+		hh := min(12, bodyH/2)
+		lh := bodyH - hh - 1
+		m.listH = lh
+		out = append(out, B("├"+seg(m.leftTitle(), lw)+"┤"))
+		for _, l := range m.leftLines(lw, lh) {
+			out = append(out, B("│")+fitW(l, lw)+B("│"))
+		}
+		out = append(out, B("├"+seg(helpTitle, lw)+"┤"))
+		for _, l := range m.helpLines(helpText, lw, hh) {
+			out = append(out, B("│")+fitW(l, lw)+B("│"))
+		}
+		out = append(out, B("├"+hl(lw)+"┤"))
+	}
+	for _, l := range m.footer() {
+		out = append(out, B("│")+fitW(" "+l, inner)+B("│"))
+	}
+	out = append(out, B("└"+hl(inner)+"┘"))
+	return strings.Join(out, "\n")
+}
+
+func (m *menu) diskBar(d, label string, left int) string {
+	total := m.total[d]
+	free := left + m.reserve
+	if total <= 0 {
+		return label + " ?"
+	}
+	used := float64(total-max(free, 0)) / float64(total)
+	n := min(max(int(used*12+0.5), 0), 12)
+	st := stOK
+	switch {
+	case left < 0:
+		st = stBad
+	case float64(free) < 0.25*float64(total):
+		st = stWarn
+	}
+	return label + " " + st.Render(strings.Repeat("█", n)) + stBorder.Render(strings.Repeat("░", 12-n)) + " " + stVal.Render(fmt.Sprintf("%d GB", max(free, 0))) + " free"
+}
+
+func (m *menu) statusLine() string {
+	l := m.left()
+
+	s := m.diskBar("system", "System disk", l["system"])
+	if m.hasData {
+		s += "   " + m.diskBar("data", "Second disk", l["data"])
+	} else {
+		s += "   " + stDim.Render("Second disk: none")
+	}
+	res := fmt.Sprintf("[ %d GB ]", m.reserve)
+	if m.focus == focReserve {
+		res = stFocus.Render(res)
+	} else {
+		res = stVal.Render(res)
+	}
+	s += "   Reserve " + res
+	g := fmt.Sprintf("GPU %s", stVal.Render(fmt.Sprintf("%d GiB", m.e.HW.GTT)))
+	if b, ok := limitBoth(m.e); ok {
+		g = fmt.Sprintf("GPU %s / %s", stVal.Render(fmt.Sprint(m.e.HW.GTT)), stVal.Render(fmt.Sprintf("%d GiB", b)))
+	}
+	return s + "   " + g
+}
+
+// apiLine is the address and key other machines use (llm-client asks for the key).
+func (m *menu) apiLine() string {
+	k := lemonade.MaskedKey()
+	if k == "" {
+		k = "none (sudo llm-provision setup generates it)"
+	}
+	return fmt.Sprintf("API %s   key %s", stVal.Render(fmt.Sprintf("http://%s:%d", sys.Hostname(), m.e.O.Port)), stVal.Render(k))
+}
+
+func (m *menu) leftTitle() string {
+	n := 0
+	for _, r := range m.rows {
+		if m.passes(r) {
+			n++
+		}
+	}
+	t := fmt.Sprintf("Models %d of %d", n, len(m.rows))
+	if strings.TrimSpace(m.search) != "" {
+		t += fmt.Sprintf(" · search %q", m.search)
+	}
+	if !m.flt.isDefault() {
+		t += " · filtered"
+	}
+	if m.sortBy > 0 {
+		t += " · by " + sortNames[m.sortBy]
+	}
+	switch m.md {
+	case mdCtx:
+		t = "Context size"
+	case mdFilter:
+		t = "Filter"
+	case mdApply:
+		t = "Apply these changes?"
+	case mdUpdate:
+		t = "Update"
+	case mdQuit:
+		t = "Quit"
+	case mdEval:
+		t = "Eval (ranking test)"
+		if m.ppl {
+			t = "Perplexity (llama-perplexity, information only)"
+		}
+	}
+	return stTitle.Render(t)
+}
+
+func (m *menu) leftLines(w, h int) []string {
+	var l []string
+	md := m.md
+	if md == mdInput {
+		md = m.prevMd
+	}
+	switch md {
+	case mdCtx:
+		l = m.ctxLines()
+	case mdFilter:
+		l = m.filterLines()
+	case mdApply:
+		l = m.applyLines()
+	case mdUpdate:
+		l = m.updateLines()
+	case mdEval:
+		l = m.evalLines()
+	case mdQuit:
+		l = []string{"", "  The changes are not applied yet.", "",
+			"  " + stKey.Render("a") + " apply them    " + stKey.Render("d") + " discard them and quit    " + stKey.Render("Esc") + " back to the list"}
+	default:
+		l = m.listLines(w, h)
+	}
+	for len(l) < h {
+		l = append(l, "")
+	}
+	return l[:h]
+}
+
+func (m *menu) headerRow() string {
+	s := "      "
+	for c := colInst; c < nCols; c++ {
+		t := colNames[c]
+		if (c == colRank && m.sortBy == 1) || (c == colSize && m.sortBy == 2) || (c == colRAM && m.sortBy == 3) || (c == colSpeed && m.sortBy == 4) || (c == colModel && m.sortBy == 5) {
+			t += map[bool]string{true: "▼", false: "▲"}[c == colSpeed]
+		}
+		t = cell(t, colWidth[c], colRight[c])
+		if m.focus == focList && c == m.col {
+			t = stWarn.Bold(true).Underline(true).Render(t)
+		} else {
+			t = stHead.Render(t)
+		}
+		s += t + " "
+	}
+	return s
+}
+
+func (m *menu) listLines(w, h int) []string {
+	l := []string{m.headerRow()}
+	rowsH := h - 1
+	if m.cur < m.top {
+		m.top = m.cur
+	}
+	if m.cur >= m.top+rowsH {
+		m.top = m.cur - rowsH + 1
+	}
+	if m.top > max(len(m.items)-rowsH, 0) {
+		m.top = max(len(m.items)-rowsH, 0)
+	}
+	if len(m.items) == 0 {
+		return append(l, "", stDim.Render("  No model matches the search / filter (Esc clears the search, f changes the filter)."))
+	}
+	for i := m.top; i < len(m.items) && i < m.top+rowsH; i++ {
+		l = append(l, m.itemLine(i, w))
+	}
+	if m.top+rowsH < len(m.items) {
+		l[len(l)-1] = stDim.Render(fmt.Sprintf("  ↓ %d more", len(m.items)-m.top-rowsH+1))
+	}
+	return l
+}
+
+func (m *menu) itemLine(i, w int) string {
+	it := m.items[i]
+	isCur := i == m.cur && m.focus == focList
+	bg := func(s lipgloss.Style) lipgloss.Style {
+		if isCur {
+			return s.Background(cCurBG)
+		}
+		return s
+	}
+	cur := bg(stText).Render("  ")
+	if isCur {
+		cur = bg(stKey).Render("▶ ")
+	}
+	if it.kind != itModel {
+		arrow := "▼"
+		if m.fold[m.foldKey(it)] && !m.narrowed() {
+			arrow = "▶"
+		}
+		var t string
+		if it.kind == itType {
+			t = fmt.Sprintf("%s %s (%d)", arrow, typeLabel[it.typ], it.count)
+			if typeLabel[it.typ] == "" {
+				t = fmt.Sprintf("%s %s (%d)", arrow, it.typ, it.count)
+			}
+		} else {
+			t = fmt.Sprintf("  %s %s (%d)", arrow, it.fam, it.count)
+		}
+		if it.installed > 0 {
+			t += fmt.Sprintf("   %d chosen", it.installed)
+		}
+		st := stTitle
+		if it.kind == itFamily {
+			st = stHead
+		}
+		return cur + bg(st).Render(fitW(t, w-2))
+	}
+	r := m.rows[it.row]
+	ch := m.rowChange(r)
+	mark := bg(stText).Render("  ")
+	if ch.sign != "" {
+		mark = bg(ch.style).Render(ch.sign + " ")
+	}
+	base := stText
+	if !r.Install {
+		base = stDim
+	}
+	s := cur + mark + bg(base).Render("  ")
+	for c := colInst; c < nCols; c++ {
+		var t string
+		st := base
+		switch c {
+		case colInst:
+			t = "[ ]"
+			if r.Install {
+				t, st = "[x]", stOK
+			}
+		case colModel:
+			t = r.ID
+			if isAbl(r) {
+				t, st = "⚠ "+r.ID, stAbl
+			}
+		case colDisk:
+			t = diskOf(r)
+			if ch.sign == "→" {
+				st = stMove
+			}
+		case colSize:
+			t = strconv.Itoa(r.SizeGB)
+		case colRAM:
+			t = strconv.Itoa(ramShown(r))
+			st = m.setStyle(m.fit(r))
+		case colSpeed:
+			t = speedText(r)
+			if r.SpeedTPS == 0 || r.SpeedEst {
+				st = stDim
+			}
+		case colCtx:
+			t = ctxStr(ctxOf(r))
+			if r.ContextSize != 0 {
+				st = stVal
+			}
+		case colRank:
+			t = r.Rank
+			if t == "" {
+				t = "-"
+			}
+			st = rankStyle(r)
+		}
+		t = cell(t, colWidth[c], colRight[c])
+		if isCur && c == m.col {
+			s += stFocus.Render(t) + bg(base).Render(" ")
+		} else {
+			s += bg(st).Render(t) + bg(base).Render(" ")
+		}
+	}
+	if pad := w - lipgloss.Width(s); pad > 0 {
+		s += bg(base).Render(strings.Repeat(" ", pad))
+	}
+	return s
+}
+
+func (m *menu) ctxLines() []string {
+	r, ok := m.curModel()
+	if !ok {
+		return nil
+	}
+	l := []string{"", "  " + stHead.Render(r.ID) + stDim.Render("   now "+ctxStr(ctxOf(*r))+" tokens"), ""}
+	for i, o := range m.ctxOpts {
+		var t string
+		if o.val == 0 {
+			t = fmt.Sprintf("%-28s", o.label+" ...")
+		} else {
+			rr := *r
+			rr.ContextSize = o.val
+			set := m.fit(rr)
+			mem := float64(rr.RAMGiB)
+			if kvKnown(rr) {
+				mem = memAt(rr, o.val)
+			}
+			t = fmt.Sprintf("%-28s %7s   %8s   ", o.label, ctxStr(o.val), gib(mem)) + m.setStyle(set).Render(m.setName(set))
+		}
+		if i == m.ctxCur {
+			l = append(l, stKey.Render("  ▶ ")+stFocus.Render(ansi.Strip(t)))
+		} else {
+			l = append(l, "    "+t)
+		}
+	}
+	return append(l, "", stDim.Render("  ↑↓ choose   Enter set   a digit types a number   Esc back"))
+}
+
+func check(b bool) string {
+	if b {
+		return stOK.Render("[x]")
+	}
+	return stDim.Render("[ ]")
+}
+
+func (m *menu) filterLines() []string {
+	f := m.flt
+	l := []string{""}
+	shows := []string{"all", "installed", "not installed"}
+	for i, r := range m.filterRows() {
+		var t string
+		switch r.kind {
+		case "show":
+			var p []string
+			for j, s := range shows {
+				mark := "( )"
+				if f.show == j {
+					mark = stOK.Render("(•)")
+				}
+				p = append(p, mark+" "+s)
+			}
+			t = "Show       " + strings.Join(p, "  ")
+		case "fitOne":
+			t = "Fits       " + check(f.fitOne) + " the iGPU alone"
+		case "fitBoth":
+			t = "           " + check(f.fitBoth) + " only on both GPUs"
+		case "fitNone":
+			t = "           " + check(f.fitNone) + " does not fit"
+		case "min":
+			t = fmt.Sprintf("Size from  [ %d ] GB", f.minGB)
+		case "max":
+			v := "no limit"
+			if f.maxGB > 0 {
+				v = fmt.Sprintf("%d GB", f.maxGB)
+			}
+			t = "Size to    [ " + v + " ]"
+		case "abl":
+			t = "Abliterated " + check(f.abl) + " show"
+		case "head":
+			t = stHead.Render(r.key)
+		case "type":
+			n := 0
+			for _, x := range m.rows {
+				if typeOf(x) == r.key {
+					n++
+				}
+			}
+			t = fmt.Sprintf("           %s %s (%d)", check(on(f.types, r.key)), typeLabel[r.key], n)
+		case "famsearch":
+			t = stHead.Render("Family") + "     search: [ " + m.famQ + " ]  (/ or Enter)"
+		case "fam":
+			n := 0
+			for _, x := range m.rows {
+				if famOf(x) == r.key {
+					n++
+				}
+			}
+			t = fmt.Sprintf("           %s %s (%d)", check(on(f.fams, r.key)), r.key, n)
+		case "ok":
+			t = "< OK >"
+		case "clear":
+			t = "< Clear >"
+		}
+		if i == m.fcur {
+			l = append(l, stKey.Render("  ▶ ")+t)
+		} else {
+			l = append(l, "    "+t)
+		}
+	}
+	return append(l, "", stDim.Render("  ↑↓ move   space / Enter change   / family search   Esc close (the filter stays)"))
+}
+
+func (m *menu) applyLines() []string {
+	add, move, del, ctx := m.changes()
+	l := []string{""}
+	sec := func(t string, st lipgloss.Style, c []change) {
+		if len(c) == 0 {
+			return
+		}
+		l = append(l, "  "+st.Render(t))
+		for _, x := range c {
+			l = append(l, "      "+x.text)
+		}
+	}
+	sec("Download", stOK, add)
+	sec("Move", stMove, move)
+	sec("Delete (files and Lemonade entry)", stBad, del)
+	sec("Context size", stVal, ctx)
+	if m.reserve != m.e.O.ReserveGB {
+		l = append(l, "  "+stVal.Render(fmt.Sprintf("Reserve: %d GB → %d GB", m.e.O.ReserveGB, m.reserve)))
+	}
+	if was, now := m.helperChange(); len(l) == 1 && was == now {
+		l = append(l, "  Nothing changes; the models are checked and their settings written again.")
+	}
+	l = append(l, m.helperLines()...)
+	return append(l, "", "  "+stKey.Render("y")+" / "+stKey.Render("Enter")+" OK      "+stKey.Render("n")+" / "+stKey.Render("Esc")+" back to the list")
+}
+
+func (m *menu) updateLines() []string {
+	l := []string{""}
+	if len(m.upd) > 0 {
+		l = append(l, "  "+stHead.Render("Installed models with changed files"))
+	}
+	line := func(i int, t string) {
+		mark := check(m.updSel[i])
+		if i < len(m.upd) && m.upd[i].Unknown {
+			mark = stDim.Render(" - ")
+		}
+		if i == m.updCur {
+			l = append(l, stKey.Render("  ▶ ")+mark+" "+t)
+		} else {
+			l = append(l, "    "+mark+" "+t)
+		}
+	}
+	for i, c := range m.upd {
+		if c.Unknown {
+			line(i, stDim.Render(fmt.Sprintf("%-22s cannot check (downloaded before file ids were recorded)", c.Model.ID)))
+		} else {
+			line(i, fmt.Sprintf("%-22s %d of %d files changed (%.1f GB)", c.Model.ID, c.Files, c.Of, c.GB))
+		}
+	}
+	if len(m.upd) == 0 {
+		l = append(l, "  Installed models: no changed files.")
+	}
+	l = append(l, "")
+	if len(m.cands) > 0 {
+		l = append(l, "  "+stHead.Render("New models from the trusted publishers")+stDim.Render("  (added to the list, not installed)"))
+	} else {
+		l = append(l, "  No new models from the trusted publishers fit this machine.")
+	}
+	for j, c := range m.cands {
+		t := fmt.Sprintf("%-46s %-10s %-12s %4.0f GB", c.Repo, c.Model.Family, c.Variant, c.SizeGB)
+		if c.NeedsNewerLlama {
+			t += stWarn.Render("  needs a newer llama.cpp")
+		}
+		line(len(m.upd)+j, t)
+	}
+	return append(l, "", stDim.Render("  ↑↓ move   space tick   Enter update now (downloads straight away)   Esc back"))
+}
+
+func (m *menu) footer() []string {
+	btn := func(f int, t string) string {
+		if m.focus == f {
+			return stButton.Render(t)
+		}
+		return stText.Render(t)
+	}
+	f1 := btn(focApply, "[ Apply ]") + "  " + btn(focUpdate, "[ Update ]") + "  " + btn(focQuit, "[ Quit ]") + "    "
+	add, move, del, ctx := m.changes()
+	sum := func(c []change) int {
+		n := 0
+		for _, x := range c {
+			n += x.gb
+		}
+		return n
+	}
+	var p []string
+	if len(add) > 0 {
+		p = append(p, stOK.Render(fmt.Sprintf("+%d download %d GB", len(add), sum(add))))
+	}
+	if len(move) > 0 {
+		p = append(p, stMove.Render(fmt.Sprintf("→%d move %d GB", len(move), sum(move))))
+	}
+	if len(del) > 0 {
+		p = append(p, stBad.Render(fmt.Sprintf("−%d delete %d GB", len(del), sum(del))))
+	}
+	if len(ctx) > 0 {
+		p = append(p, stVal.Render(fmt.Sprintf("*%d context", len(ctx))))
+	}
+	if m.reserve != m.e.O.ReserveGB {
+		p = append(p, stVal.Render("reserve changed"))
+	}
+	if was, now := m.helperChange(); was != now {
+		p = append(p, stVal.Render("helper changed"))
+	}
+	if len(p) == 0 {
+		f1 += stDim.Render("No pending changes")
+	} else {
+		f1 += stDim.Render("Pending: ") + strings.Join(p, "  ")
+	}
+	f2 := stWarn.Render(m.msg)
+	if m.msg == "" && m.evalNow != "" {
+		f2 = stWarn.Render("eval running: ") + m.evalNow
+	}
+	switch {
+	case m.md == mdInput:
+		label := map[string]string{"ctx": "Context size (tokens, 0 = recommended)", "reserve": "Reserve per disk (GB)", "min": "Smallest size (GB)", "max": "Largest size (GB, 0 = no limit)", "famsearch": "Family search"}[m.inputFor]
+		f2 = stHead.Render(label+": ") + m.input.View() + stDim.Render("   Enter set · Esc cancel")
+	case m.md == mdSearch:
+		f2 = stHead.Render("Search: ") + m.search + stKey.Render("▏") + stDim.Render("   type to narrow the list · Enter keep · Esc clear")
+	case m.busy:
+		f2 = stWarn.Render(m.msg)
+	}
+	k := func(key, t string) string { return stKey.Render(key) + " " + stDim.Render(t) }
+	f3 := strings.Join([]string{k("space", "install"), k("d", "disk"), k("c", "context"), k("h", "helper"), k("r", "reserve"), k("a", "apply"),
+		k("u", "update"), k("e", "eval"), k("p", "perplexity"), k("/", "search"), k("f", "filter"), k("s", "sort"), k("z", "fold"), k("q", "quit"), k("↑↓←→ Tab Enter", "move / change")}, stDim.Render(" · "))
+	return []string{f1, f2, f3}
+}
+
+// ---- the help panel -----------------------------------------------------------------------------------------
+
+func (m *menu) helpLines(text string, w, h int) []string {
+	l := wrap(text, w-2)
+	for i := range l {
+		l[i] = " " + l[i]
+	}
+	if len(l) > h {
+		l = append(l[:h-1], stDim.Render(" … (a wider or taller window shows more)"))
+	}
+	for len(l) < h {
+		l = append(l, "")
+	}
+	return l
+}
+
+// help returns the panel title and text for what has the focus.
+func (m *menu) help() (string, string) {
+	md := m.md
+	if md == mdInput {
+		md = m.prevMd
+		if m.inputFor == "reserve" {
+			return "Help: RESERVE", m.helpReserve()
+		}
+	}
+	switch md {
+	case mdCtx:
+		if r, ok := m.curModel(); ok {
+			return "Help: CONTEXT", m.helpCtx(*r)
+		}
+	case mdFilter:
+		return "Help: FILTER", m.helpFilter()
+	case mdApply:
+		return "Help: APPLY", m.helpApply()
+	case mdUpdate:
+		return "Help: UPDATE", m.helpUpdateItem()
+	case mdQuit:
+		return "Help: QUIT", "Apply runs the pending changes. Discard leaves the menu and the config file as they were."
+	case mdEval:
+		if m.ppl {
+			return "Help: PERPLEXITY", m.helpEval()
+		}
+		return "Help: EVAL", m.helpEval()
+	case mdSearch:
+		return "Help: SEARCH", "The list shows the models whose name, description or family contains the text. Folding is off while searching: every family with a match is open. Enter keeps the search, Esc clears it."
+	}
+	switch m.focus {
+	case focApply:
+		return "Help: APPLY", m.helpApply()
+	case focUpdate:
+		return "Help: UPDATE", m.helpUpdateButton()
+	case focQuit:
+		return "Help: QUIT", "Leave the menu. When there are changes that are not applied, it asks: apply them, discard them, or go back."
+	case focReserve:
+		return "Help: RESERVE", m.helpReserve()
+	}
+	it, ok := m.curItem()
+	if !ok {
+		return "Help", ""
+	}
+	switch it.kind {
+	case itType:
+		return "Help: " + strings.ToUpper(typeLabel[it.typ]), m.helpType(it)
+	case itFamily:
+		return "Help: FAMILY " + it.fam, m.helpFamily(it)
+	}
+	r := m.rows[it.row]
+	t := map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colDisk: m.helpDisk, colSize: m.helpSize,
+		colRAM: m.helpRAM, colSpeed: m.helpSpeed, colCtx: m.helpCtx, colRank: m.helpRank}[m.col](r)
+	return "Help: " + colNames[m.col], t
+}
+
+func hdr(s string) string { return stHead.Render(s) }
+
+func (m *menu) helpInst(r config.Model) string {
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("Install: the model is downloaded from Hugging Face and set up in Lemonade when you apply. Unticking an installed model deletes its files and its Lemonade entry when you apply.\n\n")
+	switch d := recordedDisk(r.ID); {
+	case d != "":
+		b.WriteString("Now: " + stOK.Render("installed") + " on the " + d + " disk, Lemonade name " + stVal.Render("user."+name(r)) + "\n")
+	default:
+		b.WriteString("Now: " + stDim.Render("not installed") + "\n")
+	}
+	if c := m.rowChange(r); c.sign != "" {
+		b.WriteString("On apply: " + c.style.Render(c.sign+" "+c.text) + "\n")
+	}
+	switch m.fit(r) {
+	case setNever:
+		b.WriteString("\n" + stBad.Render("It does not fit this machine's GPU memory at its context.") + "\n")
+	case setBoth:
+		b.WriteString("\n" + stWarn.Render("At this context it needs both GPUs.") + "\n")
+	}
+	b.WriteString("\n" + stKey.Render("space") + " / " + stKey.Render("x") + " / " + stKey.Render("Enter") + " tick or untick.")
+	return b.String()
+}
+
+func (m *menu) helpModel(r config.Model) string {
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n" + r.Description + "\n\n")
+	fmt.Fprintf(&b, "Family:   %s\nType:     %s\nLemonade: %s\n", stVal.Render(famOf(r)), stVal.Render(typeLabel[typeOf(r)]), stVal.Render("user."+name(r)))
+	if src := r.Source; src != "" {
+		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render(src))
+	} else if repo := repoOf(r); repo != "" {
+		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render(repo))
+	} else if r.Pull != "" {
+		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render("Lemonade registry: "+r.Pull+" (Lemonade downloads it)"))
+	}
+	var ab []string
+	for _, a := range config.ModelAbilities {
+		if r.Has(a) {
+			ab = append(ab, map[string]string{"vision": "vision (image input)", "tts": "voice", "stt": "speech to text", "image": "image generation", "tools": "tool calling"}[a])
+		}
+	}
+	if len(ab) > 0 {
+		fmt.Fprintf(&b, "Can do:   %s\n", stVal.Render(strings.Join(ab, ", ")))
+	}
+	if r.Helper {
+		b.WriteString(stVal.Render("Helper model: runs next to the main model for titles, summaries and subagent work.") + "\n")
+		if r.Install {
+			n, why := pairing(m.e, m.chosen())
+			st := stDim
+			if n == 1 {
+				st = stWarn
+			}
+			b.WriteString(st.Render(why) + "\n")
+		}
+	}
+	if typeOf(r) == "chat" && !r.Helper && !r.Has("vision") {
+		b.WriteString(stDim.Render("No vision: image requests go to the helper (or another vision model) through a Lemonade router, user."+name(r)+"-Vision.") + "\n")
+	}
+	if r.Eval != nil {
+		fmt.Fprintf(&b, "Eval:     %s\n", stVal.Render(r.Eval.Summary()))
+	}
+	if isAbl(r) {
+		b.WriteString(stAbl.Render("Abliterated: the safety refusals were removed from this build.") + "\n")
+	}
+	if r.Sampling != nil && r.Sampling.Args() != "" {
+		b.WriteString("\n" + hdr("Sampling") + " (written as llama-server defaults)\n" + stVal.Render(r.Sampling.Args()) + "\n")
+		if r.Sampling.Source != "" {
+			b.WriteString(stDim.Render(r.Sampling.Source) + "\n")
+		}
+	}
+	if r.Notes != "" {
+		b.WriteString("\n" + hdr("Notes") + "\n" + r.Notes)
+	}
+	if typeOf(r) == "chat" && !pulled(r) {
+		b.WriteString("\n\n" + stKey.Render("h") + " makes this chat model the helper (only one is; h on the helper removes the mark).")
+	}
+	return b.String()
+}
+
+func (m *menu) diskLine(d string, l map[string]int) string {
+	r, err := root(m.e, d)
+	if err != nil {
+		return stDim.Render("not set up (sudo llm-provision setup, Storage)")
+	}
+	return fmt.Sprintf("%s, %s free after your choices (reserve %d GB kept)", r, stVal.Render(fmt.Sprintf("%d GB", max(l[d], 0))), m.reserve)
+}
+
+func (m *menu) helpDisk(r config.Model) string {
+	l := m.left()
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("Disk: where the files of this model live. Every model can be on its own disk.\n\n")
+	fmt.Fprintf(&b, "System disk: %s\n\nSecond disk: %s\n\n", m.diskLine("system", l), m.diskLine("data", l))
+	b.WriteString("Chosen: " + stVal.Render(diskOf(r)) + " disk")
+	if d := recordedDisk(r.ID); d != "" && d != diskOf(r) {
+		b.WriteString(stMove.Render(fmt.Sprintf(" (now on the %s disk: apply copies the %d GB, registers the model again, then removes the old copy)", d, r.SizeGB)))
+	}
+	b.WriteString("\n\n" + stKey.Render("d") + " / " + stKey.Render("Enter") + " switches the disk.")
+	return b.String()
+}
+
+func (m *menu) helpSize(r config.Model) string {
+	l := m.left()
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	fmt.Fprintf(&b, "Size: the download, %s on disk.\n\n", stVal.Render(fmt.Sprintf("%d GB", r.SizeGB)))
+	fmt.Fprintf(&b, "Its disk (%s) has %s left after your choices; %d GB are kept free as the reserve (r changes it).\n", diskOf(r), stVal.Render(fmt.Sprintf("%d GB", max(l[diskOf(r)], 0))), m.reserve)
+	if r.SizeGB > ramShown(r) {
+		b.WriteString("\nThe file is larger than the memory it needs: part of it is read from the disk while it runs (lazy loading, -lzm on / -lm mmap / Engram tables), so a fast NVMe matters.\n")
+	}
+	return b.String()
+}
+
+func (m *menu) helpRAM(r config.Model) string {
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("RAM: the GPU memory the model needs at its chosen context. On this machine the GPU uses system memory (unified).\n\n")
+	c := ctxOf(r)
+	total := float64(ramShown(r))
+	if kvKnown(r) {
+		total = memAt(r, c)
+		file := float64(r.SizeGB) * 0.9313
+		kv := r.KVGiBPer100k * float64(c) / 100000
+		rest := total - kv - file
+		fmt.Fprintf(&b, "At %s tokens:\n", ctxStr(c))
+		if rest >= 0 {
+			fmt.Fprintf(&b, "  model file   %s\n  KV cache     %s (%.1f GiB per 100k tokens)\n  the rest     %s (compute buffers, vision)\n", gib(file), gib(kv), r.KVGiBPer100k, gib(rest))
+		} else {
+			fmt.Fprintf(&b, "  KV cache     %s (%.1f GiB per 100k tokens)\n  model + rest %s (part of the %s file stays on the disk)\n", gib(kv), r.KVGiBPer100k, gib(total-kv), gib(file))
+		}
+		fmt.Fprintf(&b, "  total        %s\n\n", stHead.Render(gib(total)))
+	} else {
+		fmt.Fprintf(&b, "About %s (a fixed value: this model has no KV figure, so it does not change with the context).\n\n", stHead.Render(gib(total)))
+	}
+	fmt.Fprintf(&b, "Limits: iGPU alone %s", stVal.Render(fmt.Sprintf("%d GiB", limitOne(m.e))))
+	if bl, ok := limitBoth(m.e); ok {
+		fmt.Fprintf(&b, ", both GPUs %s", stVal.Render(fmt.Sprintf("%d GiB", bl)))
+	}
+	set := m.fit(r)
+	b.WriteString("\nResult: " + m.setStyle(set).Render(m.setName(set)) + "\n")
+	b.WriteString(stDim.Render("\nThe numbers are estimates from our tests and the GGUF header; a long real prompt needs a little more."))
+	return b.String()
+}
+
+func (m *menu) helpSpeed(r config.Model) string {
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("TOK/S: how fast the model writes its answer, in tokens per second (a token is about 3/4 of a word).\n\n")
+	switch {
+	case r.SpeedTPS == 0:
+		b.WriteString(stDim.Render("Not measured on this kind of machine yet (?).") + "\n")
+	case r.SpeedEst:
+		fmt.Fprintf(&b, "About %s tokens/s: an %s, not a measurement (~).\n", stVal.Render(fmt.Sprintf("%.0f", r.SpeedTPS)), stWarn.Render("estimate"))
+	default:
+		fmt.Fprintf(&b, "%s tokens/s, measured with llama-bench (128 generated tokens, short prompt) on the %s backend.\n", stVal.Render(fmt.Sprintf("%.1f", r.SpeedTPS)), modelOpts(m.e, r).Backend)
+	}
+	b.WriteString("\nWith a long prompt the speed drops; reading the prompt (prompt processing) is a separate, much higher number. The notes of the model give the source.")
+	return b.String()
+}
+
+func (m *menu) helpCtx(r config.Model) string {
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("Context: how many tokens the model can see at once: your prompt, the files it reads and its own answer. More context needs more memory (the KV cache).\n\n")
+	row := func(label string, v int) {
+		if v <= 0 {
+			return
+		}
+		rr := r
+		rr.ContextSize = v
+		set := m.fit(rr)
+		mem := float64(rr.RAMGiB)
+		if kvKnown(rr) {
+			mem = memAt(rr, v)
+		}
+		fmt.Fprintf(&b, "  %-17s %6s %8s  %s\n", label, ctxStr(v), gib(mem), m.setStyle(set).Render(m.setName(set)))
+	}
+	row("recommended", r.Options.Ctx)
+	row("tested", r.TestedCtx)
+	if kvKnown(r) {
+		row("iGPU maximum", maxCtx(r, limitOne(m.e)))
+		if bl, ok := limitBoth(m.e); ok {
+			row("both GPUs max", maxCtx(r, bl))
+		}
+	}
+	row("model's maximum", r.NativeCtx)
+	b.WriteString("\n")
+	c := ctxOf(r)
+	set := m.fit(r)
+	fmt.Fprintf(&b, "Chosen: %s tokens → %s\n", stVal.Render(ctxStr(c)), m.setStyle(set).Render(m.setName(set)))
+	if kvKnown(r) {
+		fmt.Fprintf(&b, "Every 100k tokens add %s.\n", stVal.Render(fmt.Sprintf("%.1f GiB", r.KVGiBPer100k)))
+		if one := maxCtx(r, limitOne(m.e)); set == setBoth && one > 0 {
+			b.WriteString(stWarn.Render(fmt.Sprintf("Above %s it runs on both GPUs (layer split). %s or less keeps the second GPU free.", ctxStr(one), ctxStr(one))) + "\n")
+		}
+	} else {
+		b.WriteString(stDim.Render("No KV figure for this model: the memory shown does not change with the context.") + "\n")
+	}
+	if r.TestedCtx == 0 {
+		b.WriteString(stDim.Render("Not tested with a real long prompt on this machine yet.") + "\n")
+	}
+	b.WriteString("\n" + stKey.Render("c") + " / " + stKey.Render("Enter") + ": choose one of these or type a number.")
+	return b.String()
+}
+
+func (m *menu) helpRank(r config.Model) string {
+	n := 0
+	for _, x := range m.rows {
+		if x.Rank != "" {
+			n++
+		}
+	}
+	var b strings.Builder
+	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString("Rank: from llm-provision eval, our own tests with exact answers: a 50 KB ledger (20 planted errors), a 100 KB project plan (40 known issues), 10 Go tasks with hidden tests. Score = 25 ledger + 25 plan + 50 coding; 1 is the best score, \"=\" is a tie.\n\n")
+	switch {
+	case r.Eval == nil:
+		b.WriteString(stDim.Render("This model has no eval result yet, so it is not ranked.") + "\n")
+	case r.Eval.Incomplete != "":
+		b.WriteString(stWarn.Render("Its last eval is incomplete, so it is not ranked: "+r.Eval.Incomplete+". Run eval again (e).") + "\n")
+	default:
+		fmt.Fprintf(&b, "Rank %s of %d ranked models, score %s (tested %s).\n\n", rankStyle(r).Render(r.Rank), n, stVal.Render(fmt.Sprintf("%.1f", r.Eval.Score)), r.Eval.Date)
+		b.WriteString(evalDetail(*r.Eval))
+	}
+	b.WriteString("\n" + hdr("llama-perplexity") + " " + stDim.Render("(information, not in the score or the rank)") + "\n")
+	if p := r.Perplexity; p != nil {
+		place, of := pplPlace(m.rows, r.ID)
+		est := ""
+		if p.Estimated {
+			est = ", estimated"
+		}
+		fmt.Fprintf(&b, "  HellaSwag %.1f %%, WinoGrande %.1f %% (place %d of %d by their average; %s, %d min%s)\n", p.HellaSwag, p.WinoGrande, place, of, p.Date, p.Minutes, est)
+	} else {
+		b.WriteString(stDim.Render("  no result yet") + "\n")
+	}
+	b.WriteString("\n" + stKey.Render("e") + " opens the eval screen, " + stKey.Render("p") + " the perplexity screen (its help panel explains the scores and their caveats).")
+	return b.String()
+}
+
+// evalDetail is the result of each test: what was found, the points it gave and how long it took.
+func evalDetail(e config.EvalResult) string {
+	lp, pp, cp := e.Points()
+	t := func(min int) string {
+		if min == 0 {
+			return ""
+		}
+		return stDim.Render(fmt.Sprintf(", %d min", min))
+	}
+	res := func(found, of, wrong int, skipped string) string {
+		if skipped != "" {
+			return stWarn.Render("skipped (" + skipped + ")")
+		}
+		return fmt.Sprintf("%d of %d found, %d wrong", found, of, wrong)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Ledger"), stVal.Render(fmt.Sprintf("%.1f / 25", lp)), res(e.LedgerFound, config.EvalLedgerErrors, e.LedgerWrong, e.LedgerSkipped), t(e.LedgerMin))
+	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Plan"), stVal.Render(fmt.Sprintf("%.1f / 25", pp)), res(e.PlanFound, config.EvalPlanIssues, e.PlanWrong, e.PlanSkipped), t(e.PlanMin))
+	fmt.Fprintf(&b, "%s %s\n  %d of %d test cases (%d on the first try)%s\n", hdr("Coding"), stVal.Render(fmt.Sprintf("%.1f / 50", cp)), e.CodingFinal, e.CodingTotal, e.CodingFirst, t(e.CodingMin))
+	fmt.Fprintf(&b, "\nTotal eval time %s.\n", stVal.Render(hm(e.Minutes)))
+	return b.String()
+}
+
+func (m *menu) helpType(it item) string {
+	return fmt.Sprintf("%s: %d model(s), %d chosen.\n\nModels are grouped by type, then by family. Lemonade keeps one model loaded per type.\n\n%s / %s or %s / %s fold and open; %s folds or opens every family.",
+		hdr(typeLabel[it.typ]), it.count, it.installed, stKey.Render("Enter"), stKey.Render("space"), stKey.Render("←"), stKey.Render("→"), stKey.Render("z"))
+}
+
+func (m *menu) helpFamily(it item) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %d model(s), %d chosen.\n\nA family is the base model. Builds of it (other quantizations, abliterated builds, fine-tunes) belong to the same family.\n\n", hdr(it.fam), it.count, it.installed)
+	used := 0
+	for _, r := range m.rows {
+		if typeOf(r) != it.typ || famOf(r) != it.fam {
+			continue
+		}
+		fmt.Fprintf(&b, "  %s %-22s %4d GB\n", check(r.Install), r.ID, r.SizeGB)
+		if recordedDisk(r.ID) != "" {
+			used += r.SizeGB
+		}
+	}
+	fmt.Fprintf(&b, "\nOn disk now: %d GB.\n\n%s / %s or %s / %s fold and open.", used, stKey.Render("Enter"), stKey.Render("space"), stKey.Render("←"), stKey.Render("→"))
+	return b.String()
+}
+
+func (m *menu) helpReserve() string {
+	l := m.left()
+	return fmt.Sprintf("Reserve: the space kept free on each disk, so the system and other files never run out. A model that would use it is refused.\n\nNow %s per disk.\nSystem disk: %s\nSecond disk: %s\n\n%s / %s changes it; it is saved as reserve_gb in the config file when you apply.",
+		stVal.Render(fmt.Sprintf("%d GB", m.reserve)), m.diskLine("system", l), m.diskLine("data", l), stKey.Render("r"), stKey.Render("Enter"))
+}
+
+func (m *menu) helpApply() string {
+	add, move, del, ctx := m.changes()
+	return fmt.Sprintf("Apply: shows the list of changes, then on OK leaves the menu and runs them: %s downloads, %s moves, %s deletions, %s context changes. The choices are saved in the config file.\n\nDownloads resume when they are interrupted: run the menu again.",
+		stOK.Render(strconv.Itoa(len(add))), stMove.Render(strconv.Itoa(len(move))), stBad.Render(strconv.Itoa(len(del))), stVal.Render(strconv.Itoa(len(ctx))))
+}
+
+func (m *menu) helpUpdateButton() string {
+	pubs := strings.Join(m.e.O.TrustedPublishers, ", ")
+	if pubs == "" {
+		pubs = "any account"
+	}
+	return "Update: checks Hugging Face and shows\n  • installed models whose files changed (ticked)\n  • new models from the trusted publishers that fit this machine (not ticked)\n\nEnter on that screen runs it straight away: the changed files are downloaded (a file is replaced only when its new copy is complete) and the model is registered again; ticked new models are added to the list, not installed.\n\nTrusted publishers: " + stVal.Render(pubs) + " (trusted_publishers in the config file).\n\nA model that the installed llama.cpp cannot load is marked; build a newer one with: sudo llm-provision update --only llamacpp"
+}
+
+func (m *menu) helpUpdateItem() string {
+	if m.updCur < len(m.upd) {
+		c := m.upd[m.updCur]
+		if c.Unknown {
+			return hdr(c.Model.ID) + "\n\nThis model was downloaded before the tool recorded the Hugging Face file ids, so a change cannot be detected."
+		}
+		return fmt.Sprintf("%s\n\n%d of its %d files changed on Hugging Face since the download (%.1f GB). Update downloads only those files and registers the model again.", hdr(c.Model.ID), c.Files, c.Of, c.GB)
+	}
+	j := m.updCur - len(m.upd)
+	if j < 0 || j >= len(m.cands) {
+		return ""
+	}
+	c := m.cands[j]
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n%s\n\nFamily %s · %s · %.0f GB · memory about %d GiB · context up to %s\n", hdr(c.Repo), c.Model.Description, stVal.Render(c.Model.Family), c.Variant, c.SizeGB, c.Model.RAMGiB, ctxStr(c.Model.NativeCtx))
+	if c.Model.Sampling != nil {
+		b.WriteString("\nSampling: " + stVal.Render(c.Model.Sampling.Args()) + stDim.Render(" ("+c.Model.Sampling.Source+")") + "\n")
+	} else {
+		b.WriteString("\n" + stDim.Render("No sampling settings in the file: read them on the model card.") + "\n")
+	}
+	if c.Eval != "" {
+		b.WriteString(c.Eval + "\n")
+	}
+	if c.NeedsNewerLlama {
+		b.WriteString("\n" + stWarn.Render("NEEDS a newer llama.cpp (architecture "+c.Arch+"): run Update in sudo llm-provision setup") + "\n")
+	}
+	b.WriteString(stDim.Render("\nNot tested on this machine; it has no rank and no measured speed."))
+	return b.String()
+}
+
+func (m *menu) helpFilter() string {
+	rows := m.filterRows()
+	if m.fcur >= len(rows) {
+		return ""
+	}
+	switch rows[m.fcur].kind {
+	case "show":
+		return "Show all models, only the ticked (installed or chosen) ones, or only the others."
+	case "fitOne", "fitBoth", "fitNone":
+		return "Where the model runs at its chosen context: on the iGPU alone, only with both GPUs (layer split), or not at all on this machine."
+	case "min", "max":
+		return "Only models whose download is within this size (GB). 0 = no limit."
+	case "abl":
+		return "Show or hide abliterated builds (safety refusals removed)."
+	case "type":
+		return "Model types: chat, speech to text, voice, embeddings, reranking, music and sound. Only types that are in the catalog are listed."
+	case "famsearch", "fam":
+		return "Families in the catalog with their model count. / or Enter on the search line narrows this list when there are many families."
+	case "clear":
+		return "Back to showing every model."
+	}
+	return "Close the filter; it stays active until you clear it (the list title shows \"filtered\")."
+}
+
+// ---- running it -----------------------------------------------------------------------------------------------
+
+// runUpdate does what the Update screen chose: new models go into the catalog (config file, not installed) and
+// the changed files of installed models are downloaded. The menu's own pending choices are not saved here.
+func (m *menu) runUpdate() {
+	e := m.e
+	var add, refresh []config.Model
+	for i, c := range m.upd {
+		if m.updSel[i] && !c.Unknown {
+			refresh = append(refresh, c.Model)
+		}
+	}
+	for j, c := range m.cands {
+		if m.updSel[len(m.upd)+j] {
+			add = append(add, c.Model)
+		}
+	}
+	if len(add) > 0 {
+		e.O.ModelCatalog = append(e.O.ModelCatalog, add...)
+		config.Save(e.O)
+		config.LoadCatalog(e.O)
+		for _, a := range add {
+			for _, c := range e.O.Catalog {
+				if c.ID == a.ID {
+					m.rows = append(m.rows, c)
+					m.orig[c.ID] = c
+					m.fold[famKey(typeOf(c), famOf(c))] = false
+				}
+			}
+		}
+		fmt.Printf("  %d new model(s) added to the catalog (not installed).\n", len(add))
+	}
+	if len(refresh) > 0 {
+		if n := UpdateModels(e, refresh); n > 0 {
+			sys.Warn("%d model(s) failed to update", n)
+		}
+	}
+	m.upd, m.cands, m.updSel, m.md = nil, nil, map[int]bool{}, mdNone
+	m.weigh()
+	m.rebuild()
+}
+
+// Menu shows the model menu. It returns true when the user chose to apply; the choices are then in e.O.
+func Menu(e *env.Env) bool {
+	config.LoadCatalog(e.O)
+	m := newMenu(e)
+	for {
+		m.action = ""
+		if _, err := tea.NewProgram(m, tea.WithAltScreen()).Run(); err != nil {
+			sys.Die("menu: %v", err)
+		}
+		if m.action != "update" {
+			break
+		}
+		m.runUpdate()
+		sys.ReadLine("\n  Press Enter to return to the menu ")
+	}
+	if m.action != "apply" {
+		fmt.Println("No changes saved.")
+		return false
+	}
+	e.O.ModelCatalog = m.rows
+	e.O.ReserveGB = m.reserve
+	config.LoadCatalog(e.O)
+	return true
+}
+
+// ---- small helpers used by other files ------------------------------------------------------------------------
+
+func ctxOf(r config.Model) int {
+	if r.ContextSize > 0 {
+		return r.ContextSize
+	}
+	return r.Options.Ctx
+}
+
+// ramShown is the memory the model needs at its chosen context (the fixed ram_gib without kv_gib_per_100k).
+func ramShown(r config.Model) int {
+	if !kvKnown(r) {
+		return r.RAMGiB
+	}
+	return int(memAt(r, ctxOf(r)) + 0.999)
+}
+
+func short(n int) string {
+	switch {
+	case n == 0:
+		return "-"
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%dM", n>>20)
+	case n >= 1024:
+		return fmt.Sprintf("%dk", n/1024)
+	}
+	return strconv.Itoa(n)
+}

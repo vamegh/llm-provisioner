@@ -1,0 +1,30 @@
+# Every push to a branch (the pull request shows this check too): the version in tag.yml must be new, go vet and
+# the tests must pass.
+name: check
+
+on:
+  push:
+    branches-ignore: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout cannot clone a SHA-256 repository: check out with git itself.
+      - name: Checkout
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --tags origin "+${GITHUB_REF}:refs/remotes/origin/ci"
+          git checkout -q --detach "$GITHUB_SHA"
+      - name: Version in tag.yml is new
+        run: echo "next release $(.github/scripts/version.sh)"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Vet
+        run: go vet ./... && GOOS=darwin go vet ./cmd/llm-client/...
+      - name: Test
+        run: go test ./...

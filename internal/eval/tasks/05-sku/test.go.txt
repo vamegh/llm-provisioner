@@ -1,0 +1,33 @@
+package task
+
+import "testing"
+
+func TestValidSKU(t *testing.T) {
+	cases := []struct {
+		name, in string
+		want     bool
+	}{
+		{"example", "ABC-1234-W", true},
+		{"example_wrong_check", "ABC-1234-V", false},
+		{"all_z", "ZZZ-9999-Q", true},
+		{"zeros", "AAA-0000-G", true},
+		{"one", "QWE-0001-H", true},
+		{"mixed", "MNO-5050-G", true},
+		{"wraps_to_a", "XYZ-1000-A", true},
+		{"wrong_check", "XYZ-1000-B", false},
+		{"lowercase", "abc-1234-W", false},
+		{"lowercase_check", "ABC-1234-w", false},
+		{"short", "AB-1234-W", false},
+		{"no_dashes", "ABC1234W", false},
+		{"sevens", "KLM-7777-U", true},
+		{"box", "BOX-2468-Q", true},
+		{"run", "RUN-1357-S", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := ValidSKU(c.in); got != c.want {
+				t.Fatalf("ValidSKU(%q) = %v; want %v", c.in, got, c.want)
+			}
+		})
+	}
+}

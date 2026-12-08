@@ -1,0 +1,366 @@
+// Package client sets up OpenCode on a client machine for an llm-provision server.
+package client
+
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"llm-provisioner/internal/sys"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"time"
+)
+
+//go:embed AGENTS.md
+var agentsMD string
+
+// preferredDefault is the default model when the server has it.
+const preferredDefault = "Qwen3.8-Flash-Next-GGUF-UD-Q4_K_XL"
+
+// ManModel is one model written into the OpenCode configuration.
+type ManModel struct {
+	ID         string
+	Name       string
+	Context    int
+	Output     int
+	Vision     bool
+	Uncensored bool
+	Helper     bool // the helper model (Lemonade name ends in -Helper): subagent, titles, summaries
+	Router     bool // a Lemonade vision router (collection.router): images go to a vision model
+}
+
+// Options are the llm-client settings (command-line flags).
+type Options struct {
+	URL       string // Lemonade address, http://host:13305 (or with /api/v1)
+	Default   string // default model id (default: Qwen3.8-Flash-Next Q4_K_XL, else the first installed model that is not uncensored)
+	APIKey    string // Lemonade API key ("" = ask, "none" = no key)
+	NoInstall bool   // only write the configuration
+	DryRun    bool
+}
+
+// apiModel is one entry of GET /api/v1/models.
+type apiModel struct {
+	ID            string   `json:"id"`
+	Downloaded    bool     `json:"downloaded"`
+	Labels        []string `json:"labels"`
+	ContextLength int      `json:"context_length"`
+	Recipe        string   `json:"recipe"`
+	RecipeOptions struct {
+		CtxSize int `json:"ctx_size"`
+	} `json:"recipe_options"`
+}
+
+// apiBase returns the API address: http://host:13305 becomes http://host:13305/api/v1.
+func apiBase(u string) string {
+	u = strings.TrimRight(strings.TrimSpace(u), "/")
+	if !strings.Contains(u, "/api/") {
+		u += "/api/v1"
+	}
+	return u
+}
+
+// toModels turns the API list into the models of the configuration: installed models only, sorted by id.
+func toModels(list []apiModel) []ManModel {
+	var out []ManModel
+	for _, m := range list {
+		router := m.Recipe == "collection.router"
+		if !m.Downloaded && !router {
+			continue
+		}
+		if m.Recipe != "" && m.Recipe != "llamacpp" && m.Recipe != "vllm" && m.Recipe != "flm" && !router { // speech, image and other non-chat models
+			continue
+		}
+		ctx := m.RecipeOptions.CtxSize
+		if ctx == 0 {
+			ctx = m.ContextLength
+		}
+		if ctx == 0 {
+			ctx = 32768
+		}
+		outTok := 32768
+		if ctx < 131072 {
+			outTok = max(ctx/4, 4096)
+		}
+		up := strings.ToUpper(m.ID)
+		unc := strings.Contains(up, "ABLITERATED") || strings.Contains(up, "UNCENSORED")
+		vision := router
+		for _, l := range m.Labels {
+			if l == "vision" {
+				vision = true
+			}
+		}
+		out = append(out, ManModel{ID: m.ID, Name: strings.TrimPrefix(m.ID, "user."), Context: ctx, Output: outTok, Vision: vision, Uncensored: unc,
+			Helper: strings.HasSuffix(m.ID, "-Helper"), Router: router})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// fetchModels asks the Lemonade server for its model list.
+func fetchModels(base, key string) ([]apiModel, error) {
+	h := map[string]string{}
+	if key != "" {
+		h["Authorization"] = "Bearer " + key
+	}
+	b, err := sys.HTTPGet(base+"/models", h)
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Data []apiModel `json:"data"`
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, fmt.Errorf("the answer is not a Lemonade model list: %v", err)
+	}
+	return r.Data, nil
+}
+
+// Run installs OpenCode (unless NoInstall) and writes its configuration for the server.
+func Run(o *Options) {
+	if os.Geteuid() == 0 {
+		sys.Die("run llm-client as your normal user, not root (OpenCode is configured per user)")
+	}
+	if o.URL == "" {
+		sys.Die("give the server address: llm-client --url http://HOST:13305")
+	}
+	home, _ := os.UserHomeDir()
+	confDir := filepath.Join(home, ".config", "opencode")
+	if x := os.Getenv("XDG_CONFIG_HOME"); x != "" {
+		confDir = filepath.Join(x, "opencode")
+	}
+	conf := filepath.Join(confDir, "opencode.jsonc")
+
+	if !o.NoInstall {
+		installOpenCode(o, home)
+	}
+	key := o.APIKey
+	if key == "none" {
+		key = ""
+	} else if key == "" {
+		if !sys.IsTerminal(os.Stdin) {
+			sys.Die("no --api-key given and no terminal to ask (use --api-key none for a server without a key)")
+		}
+		fmt.Println("The server's Lemonade API key is needed. On the server, run:  sudo llm-provision key")
+		fmt.Println("(it is also shown in setup and in the models menu). Paste it here, or give it with --api-key KEY.")
+		key = sys.ReadSecret("Lemonade API key: ")
+		if key == "" {
+			sys.Die("empty API key")
+		}
+	}
+	url := apiBase(o.URL)
+	sys.Info("reading the model list from %s/models", url)
+	list, err := fetchModels(url, key)
+	if err != nil {
+		sys.Die("could not read the model list: %v", err)
+	}
+	mods := toModels(list)
+	if len(mods) == 0 {
+		sys.Die("the server has no installed models (run: sudo llm-provision models)")
+	}
+	def := o.Default
+	if def == "" {
+		for _, m := range mods {
+			if m.Name == preferredDefault {
+				def = m.ID
+			}
+		}
+	}
+	if def == "" {
+		for _, m := range mods {
+			if !m.Uncensored {
+				def = m.ID
+				break
+			}
+		}
+		if def == "" {
+			def = mods[0].ID
+		}
+	}
+	var ids []string
+	models := map[string]any{}
+	for _, m := range mods {
+		ids = append(ids, m.ID)
+	}
+	if !sys.ContainsStr(ids, def) {
+		sys.Die("default model %q is not installed on the server; installed: %s", def, strings.Join(ids, ", "))
+	}
+	for _, m := range mods {
+		name := m.Name
+		if m.Uncensored {
+			name = "\u26a0 " + name
+		}
+		if m.ID == def {
+			name += " (default)"
+		}
+		in := []string{"text"}
+		if m.Vision {
+			in = append(in, "image")
+		}
+		models[m.ID] = map[string]any{"name": name,
+			"capabilities": map[string]any{"tools": true, "input": in, "output": []string{"text"}},
+			"limit":        map[string]any{"context": m.Context, "output": m.Output}}
+	}
+	settings := map[string]any{"baseURL": url}
+	if key != "" {
+		settings["apiKey"] = key
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(url, "http://"), "https://")
+	host = strings.SplitN(host, "/", 2)[0]
+	cfg := map[string]any{
+		"$schema": "https://opencode.ai/config.json",
+		"model":   "lemonade/" + def,
+		"providers": map[string]any{"lemonade": map[string]any{
+			"name":     "Lemonade (" + host + ")",
+			"package":  "@opencode/ai/providers/openai-compatible",
+			"settings": settings,
+			"models":   models,
+		}},
+	}
+	if a := agents(mods); a != nil {
+		cfg["agents"] = a
+	}
+	cfg["mcp"] = map[string]any{"servers": map[string]any{"lemonade": mcpServer(url, key)}}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
+	text := fmt.Sprintf("// Written by llm-client from the model list of %s (%s).\n// Contains the Lemonade API key: keep this file private (mode 600). Re-run llm-client after models change.\n%s\n", host, time.Now().Format(time.RFC3339), b)
+	if o.DryRun {
+		shown := text
+		if key != "" {
+			shown = strings.ReplaceAll(text, key, "<hidden>")
+		}
+		sys.Dry("%s would contain:\n%s", conf, sys.Indent(shown, "    "))
+		for _, m := range mods {
+			fmt.Printf("    %-50s context %7d  output %6d%s\n", m.ID, m.Context, m.Output, map[bool]string{true: "  vision", false: ""}[m.Vision])
+		}
+	}
+	clientWrite(o, conf, text, 0600)
+	if sys.FileExists(filepath.Join(confDir, "opencode.json")) {
+		sys.Warn("%s also exists; OpenCode merges both files. Check it does not override the provider.", filepath.Join(confDir, "opencode.json"))
+	}
+	clientWrite(o, filepath.Join(confDir, "AGENTS.md"), agentsMD, 0644)
+	fmt.Printf("\nDone: %d models, default lemonade/%s.\n", len(mods), def)
+	if h := helperID(mods); h != "" {
+		fmt.Printf("Helper: lemonade/%s (subagent \"helper\", titles and summaries).\n", h)
+	}
+	fmt.Printf("Lemonade MCP server: %s (voice, speech to text, images).\nRestart OpenCode to load the new configuration.\n", mcpURL(url))
+	if sys.FileExists(filepath.Join(home, ".opencode/bin/opencode")) && !sys.Have("opencode") {
+		fmt.Println("Open a new shell (or: export PATH=$HOME/.opencode/bin:$PATH) so 'opencode' is on PATH.")
+	}
+}
+
+// clientWrite writes a per-user file with a backup of the old one; unchanged files are left alone.
+func clientWrite(o *Options, path, content string, mode os.FileMode) {
+	if old, err := os.ReadFile(path); err == nil && string(old) == content {
+		sys.Info("%s unchanged", path)
+		return
+	}
+	if o.DryRun {
+		sys.Dry("write %s (mode %o)%s", path, mode, map[bool]string{true: ", old file backed up", false: ""}[sys.FileExists(path)])
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		sys.Die("cannot create %s: %v", filepath.Dir(path), err)
+	}
+	if sys.FileExists(path) {
+		bk := path + ".bak-" + sys.NowStamp()
+		if err := sys.CopyFile(path, bk); err != nil {
+			sys.Die("cannot back up %s: %v", path, err)
+		}
+		sys.Info("backup: %s", bk)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		sys.Die("cannot write %s: %v", path, err)
+	}
+	_ = os.Chmod(path, mode)
+	sys.OK("wrote %s", path)
+}
+
+func installOpenCode(o *Options, home string) {
+	if p, err := exec.LookPath("opencode"); err == nil {
+		sys.Info("OpenCode already installed: %s %s", p, sys.FirstLines(sys.Out(p, "--version"), 1))
+		return
+	}
+	if p := filepath.Join(home, ".opencode/bin/opencode"); sys.FileExists(p) {
+		sys.Info("OpenCode already installed: %s %s", p, sys.FirstLines(sys.Out(p, "--version"), 1))
+		return
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		if !sys.Have("brew") {
+			sys.Die("Homebrew is needed on macOS (https://brew.sh)")
+		}
+		sys.Must("brew", "install", "opencode")
+	case "linux":
+		r := sys.OSRelease()
+		if r["ID"] == "arch" || r["ID"] == "cachyos" || strings.Contains(" "+r["ID_LIKE"]+" ", " arch ") {
+			sys.Must("sudo", "pacman", "-S", "--needed", "--noconfirm", "opencode")
+			return
+		}
+		sys.Info("installing OpenCode with the official installer into ~/.opencode/bin (it adds that folder to PATH in your shell rc file)")
+		if o.DryRun {
+			sys.Dry("download https://opencode.ai/v2/install and run it with bash")
+			return
+		}
+		b, err := sys.HTTPGet("https://opencode.ai/v2/install", nil)
+		if err != nil {
+			sys.Die("could not download the OpenCode installer: %v", err)
+		}
+		c := exec.Command("bash")
+		c.Stdin = strings.NewReader(string(b))
+		c.Stdout, c.Stderr = os.Stdout, os.Stderr
+		if err := c.Run(); err != nil {
+			sys.Die("the OpenCode installer failed: %v", err)
+		}
+	default:
+		sys.Die("unsupported system: %s", runtime.GOOS)
+	}
+}
+
+// helperID is the helper model's id ("" when the server has none).
+func helperID(mods []ManModel) string {
+	for _, m := range mods {
+		if m.Helper {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// agents gives the helper model the "helper" subagent and OpenCode's hidden title and summary agents (nil without a
+// helper).
+func agents(mods []ManModel) map[string]any {
+	h := helperID(mods)
+	if h == "" {
+		return nil
+	}
+	ref := "lemonade/" + h
+	return map[string]any{
+		"helper": map[string]any{
+			"description": "Small, fast local model (" + strings.TrimPrefix(h, "user.") + ", with vision): quick lookups, summaries, reading files or images, simple edits. Use it for work that does not need the main model.",
+			"mode":        "subagent",
+			"model":       ref,
+		},
+		"title":   map[string]any{"model": ref},
+		"summary": map[string]any{"model": ref},
+	}
+}
+
+// mcpURL is Lemonade's MCP endpoint for an API address (http://host:13305/api/v1 -> http://host:13305/mcp).
+func mcpURL(api string) string {
+	if i := strings.Index(api, "/api/"); i >= 0 {
+		api = api[:i]
+	}
+	return api + "/mcp"
+}
+
+// mcpServer is OpenCode's remote MCP entry for Lemonade (API key header, no OAuth).
+func mcpServer(api, key string) map[string]any {
+	s := map[string]any{"type": "remote", "url": mcpURL(api), "oauth": false}
+	if key != "" {
+		s["headers"] = map[string]any{"Authorization": "Bearer " + key}
+	}
+	return s
+}

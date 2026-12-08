@@ -1,0 +1,6 @@
+package task
+
+// Spiral fills a rows x cols grid with 1, 2, 3, ... in a clockwise spiral.
+func Spiral(rows, cols int) [][]int {
+	return nil
+}

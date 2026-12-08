@@ -1,0 +1,37 @@
+package task
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestWrap(t *testing.T) {
+	cases := []struct {
+		name, text string
+		width      int
+		want       string // lines joined with "|"
+	}{
+		{"fits", "a b c", 10, "a b c"},
+		{"greedy", "the quick brown fox jumps", 10, "the quick|brown fox|jumps"},
+		{"exact_width", "abcd efgh", 4, "abcd|efgh"},
+		{"exact_line", "ab cd", 5, "ab cd"},
+		{"whitespace", "  one\ttwo\n\nthree  ", 7, "one two|three"},
+		{"long_word_alone", "abcdefghij", 4, "abcd|efgh|ij"},
+		{"long_word_after", "hi abcdefg", 3, "hi|abc|def|g"},
+		{"long_word_fits_rest", "a bcdef", 3, "a|bcd|ef"},
+		{"piece_then_word", "abcde f", 4, "abcd|e f"},
+		{"unicode", "äöü ßé", 3, "äöü|ßé"},
+		{"width_one", "ab c", 1, "a|b|c"},
+		{"empty", "", 5, ""},
+		{"zero_width", "abc", 0, ""},
+		{"no_words", " \t\n", 4, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := Wrap(c.text, c.width)
+			if g := strings.Join(got, "|"); g != c.want || c.want == "" && len(got) != 0 {
+				t.Fatalf("Wrap(%q, %d) = %q; want %q", c.text, c.width, got, strings.Split(c.want, "|"))
+			}
+		})
+	}
+}

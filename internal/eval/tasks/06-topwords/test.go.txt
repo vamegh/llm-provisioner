@@ -1,0 +1,35 @@
+package task
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestTopWords(t *testing.T) {
+	cases := []struct {
+		name, text string
+		k          int
+		want       string
+	}{
+		{"simple", "b a b c b a", 2, "b,a"},
+		{"tie_alpha", "dog cat bird", 3, "bird,cat,dog"},
+		{"case", "Go go GO rust Rust", 2, "go,rust"},
+		{"punctuation", "it's a test, a TEST; a test!", 2, "a,test"},
+		{"digits_split", "abc1abc2xyz", 5, "abc,xyz"},
+		{"fewer_than_k", "one two", 5, "one,two"},
+		{"k_zero", "a b c", 0, ""},
+		{"k_negative", "a b c", -1, ""},
+		{"no_words", "123 456 !!", 3, ""},
+		{"umlaut_splits", "naïve naïve", 2, "na,ve"},
+		{"tie_after_top", "x y z x y z x", 3, "x,y,z"},
+		{"long", strings.Repeat("alpha beta ", 50) + "gamma", 3, "alpha,beta,gamma"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := TopWords(c.text, c.k)
+			if g := strings.Join(got, ","); g != c.want {
+				t.Fatalf("TopWords(%q, %d) = %q; want %q", c.text, c.k, got, c.want)
+			}
+		})
+	}
+}

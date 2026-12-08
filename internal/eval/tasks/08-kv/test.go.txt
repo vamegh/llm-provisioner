@@ -1,0 +1,42 @@
+package task
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestParseKV(t *testing.T) {
+	ok := []struct{ name, in, want string }{
+		{"simple", "a=1;b=2", "map[a:1 b:2]"},
+		{"spaces", "  a = 1 ;  b=  two words  ", "map[a:1 b:two words]"},
+		{"bare", "debug; level=3", "map[debug:true level:3]"},
+		{"double_quotes", `name="x; y = z"`, "map[name:x; y = z]"},
+		{"single_quotes", `name=' padded '`, "map[name: padded ]"},
+		{"escapes", `q="a\"b\\c"; r='it\'s'`, `map[q:a"b\c r:it's]`},
+		{"equals_in_value", "url=http://h/?a=1", "map[url:http://h/?a=1]"},
+		{"backslash_outside", `path=C:\dir`, `map[path:C:\dir]`},
+		{"empty_pieces", ";;a=1; ;", "map[a:1]"},
+		{"empty_value", "a=", "map[a:]"},
+		{"empty_input", "  ", "map[]"},
+	}
+	for _, c := range ok {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ParseKV(c.in)
+			if err != nil || got == nil || fmt.Sprint(got) != c.want {
+				t.Fatalf("ParseKV(%q) = %v, %v; want %s", c.in, got, err, c.want)
+			}
+		})
+	}
+	bad := []struct{ name, in string }{
+		{"empty_key", "=x"}, {"duplicate", "a=1;a=2"}, {"duplicate_bare", "a; a=2"},
+		{"unclosed", `a="open`}, {"after_quote", `a="x"y`},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := ParseKV(c.in)
+			if err == nil || got != nil {
+				t.Fatalf("ParseKV(%q) = %v, %v; want nil and an error", c.in, got, err)
+			}
+		})
+	}
+}

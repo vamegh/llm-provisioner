@@ -1,0 +1,6 @@
+package task
+
+// TopWords returns the k most frequent words of text.
+func TopWords(text string, k int) []string {
+	return nil
+}

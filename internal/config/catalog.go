@@ -1,0 +1,314 @@
+package config
+
+import (
+	_ "embed"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"llm-provisioner/internal/sys"
+)
+
+type ModelOptions struct {
+	Ctx     int    `json:"ctx,omitempty" yaml:"ctx,omitempty"`
+	Backend string `json:"backend,omitempty" yaml:"backend,omitempty"` // vulkan | rocm
+	Device  string `json:"device,omitempty" yaml:"device,omitempty"`   // e.g. Vulkan0, ROCm0, Vulkan0,Vulkan1 (default: first GPU of the backend)
+	Args    string `json:"args,omitempty" yaml:"args,omitempty"`       // extra llama-server args ("-ngl all -fit off" is always added)
+}
+
+// Sampling: the model maker's recommended llama-server sampling defaults (clients can still override per request).
+// Only the fields that are set are written. 0 is a real value for top_k / min_p ("disabled"), so fields are pointers.
+type Sampling struct {
+	Temp          *float64 `json:"temp,omitempty" yaml:"temp,omitempty"`
+	TopP          *float64 `json:"top_p,omitempty" yaml:"top_p,omitempty"`
+	TopK          *int     `json:"top_k,omitempty" yaml:"top_k,omitempty"`
+	MinP          *float64 `json:"min_p,omitempty" yaml:"min_p,omitempty"`
+	RepeatPenalty *float64 `json:"repeat_penalty,omitempty" yaml:"repeat_penalty,omitempty"`
+	PresencePen   *float64 `json:"presence_penalty,omitempty" yaml:"presence_penalty,omitempty"`
+	Source        string   `json:"source,omitempty" yaml:"source,omitempty"` // where the values come from (model card, GGUF metadata)
+}
+
+func (s *Sampling) Args() string {
+	if s == nil {
+		return ""
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	var a []string
+	if s.Temp != nil {
+		a = append(a, "--temp", f(*s.Temp))
+	}
+	if s.TopP != nil {
+		a = append(a, "--top-p", f(*s.TopP))
+	}
+	if s.TopK != nil {
+		a = append(a, "--top-k", strconv.Itoa(*s.TopK))
+	}
+	if s.MinP != nil {
+		a = append(a, "--min-p", f(*s.MinP))
+	}
+	if s.RepeatPenalty != nil {
+		a = append(a, "--repeat-penalty", f(*s.RepeatPenalty))
+	}
+	if s.PresencePen != nil {
+		a = append(a, "--presence-penalty", f(*s.PresencePen))
+	}
+	return strings.Join(a, " ")
+}
+
+type HFFile struct {
+	Repo    string   `json:"repo" yaml:"repo"`
+	Dir     string   `json:"dir" yaml:"dir"`         // folder below the model disk's models folder
+	Include []string `json:"include" yaml:"include"` // glob patterns of repo paths
+}
+
+type HFLink struct {
+	Link   string `json:"link" yaml:"link"`     // path below the model disk's models folder
+	Target string `json:"target" yaml:"target"` // symlink target: bare file name = same folder; "dir/file" = below the models folder
+}
+
+type HFSpec struct {
+	Files  []HFFile `json:"files" yaml:"files"`
+	Links  []HFLink `json:"links,omitempty" yaml:"links,omitempty"`
+	Expose []string `json:"expose" yaml:"expose"` // globs below the models folder: the main model file and the vision file
+	Readme string   `json:"readme,omitempty" yaml:"readme,omitempty"`
+}
+
+type Model struct {
+	ID           string            `json:"id" yaml:"id"`
+	Description  string            `json:"description,omitempty" yaml:"description,omitempty"`
+	Type         string            `json:"type,omitempty" yaml:"type,omitempty"`                   // chat (default) | stt | tts | embedding | rerank | audio
+	Family       string            `json:"family,omitempty" yaml:"family,omitempty"`               // base model family (Qwen, DeepSeek, ...); builds of a model belong to its family
+	Install      bool              `json:"install" yaml:"install"`                                 // chosen in the menu: downloaded and configured
+	Disk         string            `json:"disk,omitempty" yaml:"disk,omitempty"`                   // system | data (second disk); empty = system
+	ContextSize  int               `json:"context_size,omitempty" yaml:"context_size,omitempty"`   // context in tokens; 0 = the recommended options.ctx
+	Source       string            `json:"source,omitempty" yaml:"source,omitempty"`               // owner/repo:VARIANT on Hugging Face (VARIANT = folder, file name or part of it)
+	LemonadeName string            `json:"lemonade_name,omitempty" yaml:"lemonade_name,omitempty"` // for hf models: folder / model name in Lemonade
+	MMProj       string            `json:"mmproj,omitempty" yaml:"mmproj,omitempty"`               // vision file in the repo (with source)
+	HF           *HFSpec           `json:"hf,omitempty" yaml:"hf,omitempty"`
+	SizeGB       int               `json:"size_gb,omitempty" yaml:"size_gb,omitempty"` // download size
+	RAMGiB       int               `json:"ram_gib,omitempty" yaml:"ram_gib,omitempty"` // memory the model needs (GPU memory limit check)
+	NeedsDGPU    bool              `json:"needs_dgpu,omitempty" yaml:"needs_dgpu,omitempty"`
+	NativeCtx    int               `json:"native_ctx,omitempty" yaml:"native_ctx,omitempty"`           // longest context the model supports
+	TestedCtx    int               `json:"tested_ctx,omitempty" yaml:"tested_ctx,omitempty"`           // longest context that passed our real-prompt test
+	SpeedTPS     float64           `json:"speed_tps,omitempty" yaml:"speed_tps,omitempty"`             // measured generation speed, tokens/s (0 = not measured)
+	SpeedEst     bool              `json:"speed_estimate,omitempty" yaml:"speed_estimate,omitempty"`   // true = speed_tps is an estimate, not a measurement
+	KVGiBPer100k float64           `json:"kv_gib_per_100k,omitempty" yaml:"kv_gib_per_100k,omitempty"` // KV cache memory per 100,000 tokens of context (0 = unknown)
+	Rank         string            `json:"rank,omitempty" yaml:"rank,omitempty"`                       // calculated from eval (RankByEval), written for reading
+	Notes        string            `json:"notes,omitempty" yaml:"notes,omitempty"`                     // shown in the menu's help pane
+	Sampling     *Sampling         `json:"sampling,omitempty" yaml:"sampling,omitempty"`               // maker's recommended sampling, written as llama-server args
+	Options      ModelOptions      `json:"options" yaml:"options,omitempty"`                           // recommended Lemonade load options (ctx = recommended context)
+	DGPU         *ModelOptions     `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`                       // overrides when the external GPU is present
+	Abilities    []string          `json:"abilities,omitempty" yaml:"abilities,omitempty"`             // what the model does natively (vision, tts, stt, image, tools); vision is also implied by mmproj
+	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                   // the small helper model (OpenCode / dsh subagent, titles, summaries)
+	Pull         string            `json:"pull,omitempty" yaml:"pull,omitempty"`                       // Lemonade registry name: Lemonade downloads and runs it itself (speech, vLLM and NPU models)
+	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                   // for pull models served by an optional Lemonade backend: vllm (setup: vLLM) or flm (setup: NPU)
+	EvalScore    string            `json:"-" yaml:"eval_score,omitempty"`                              // old (before eval: blocks); read so older files load, removed on save
+	Eval         *EvalResult       `json:"eval,omitempty" yaml:"eval,omitempty"`                       // result of llm-provision eval; the rank is calculated from it
+	Perplexity   *PerplexityResult `json:"perplexity,omitempty" yaml:"perplexity,omitempty"`           // result of llm-provision perplexity (information, not in the rank)
+}
+
+// ModelAbilities are the abilities a catalog entry can list.
+var ModelAbilities = []string{"vision", "tts", "stt", "image", "tools"}
+
+// Has reports whether the model has an ability natively: listed in abilities, a vision file (mmproj) for vision,
+// the model type for tts / stt.
+func (m Model) Has(ability string) bool {
+	if sys.ContainsStr(m.Abilities, ability) {
+		return true
+	}
+	switch ability {
+	case "vision":
+		if m.MMProj != "" {
+			return true
+		}
+		if m.HF != nil {
+			for _, g := range m.HF.Expose {
+				if strings.Contains(strings.ToLower(g), "mmproj") {
+					return true
+				}
+			}
+		}
+	case "tts", "stt":
+		return m.Type == ability
+	}
+	return false
+}
+
+// ModelTypes are the kinds of model the catalog can hold (Lemonade keeps one loaded per type).
+var ModelTypes = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
+
+// LoadCatalog checks the model_catalog of the settings and makes it the catalog in use. The config file is the
+// only model list: models are added by the menu / update or by editing the file.
+func LoadCatalog(o *Options) {
+	seen := map[string]bool{}
+	helper := ""
+	o.Catalog = nil
+	for i := range o.ModelCatalog {
+		movePerplexity(&o.ModelCatalog[i])
+		m := o.ModelCatalog[i]
+		if m.ID == "" {
+			sys.Die("%s: a model_catalog entry has no \"id\"", o.ConfigFile)
+		}
+		if seen[m.ID] {
+			sys.Die("%s: model %q is listed twice in model_catalog", o.ConfigFile, m.ID)
+		}
+		if m.Source == "" && m.HF == nil && m.Pull == "" {
+			sys.Die("%s: model %q needs \"source\" or \"hf\" (Hugging Face download) or \"pull\" (Lemonade registry name)", o.ConfigFile, m.ID)
+		}
+		for _, a := range m.Abilities {
+			if !sys.ContainsStr(ModelAbilities, a) {
+				sys.Die("%s: model %q has ability %q (allowed: %s)", o.ConfigFile, m.ID, a, strings.Join(ModelAbilities, ", "))
+			}
+		}
+		if m.Type == "" {
+			m.Type = "chat"
+		}
+		if !sys.ContainsStr(ModelTypes, m.Type) {
+			sys.Die("%s: model %q has type %q (allowed: %s)", o.ConfigFile, m.ID, m.Type, strings.Join(ModelTypes, ", "))
+		}
+		if m.Family == "" {
+			m.Family = "Other"
+		}
+		if m.Recipe != "" && (m.Pull == "" || (m.Recipe != "vllm" && m.Recipe != "flm")) {
+			sys.Die("%s: model %q has recipe %q: recipe is vllm or flm, for a pull model", o.ConfigFile, m.ID, m.Recipe)
+		}
+		if m.Helper && m.Type != "chat" {
+			sys.Die("%s: model %q is marked helper but its type is %s (a helper is a chat model)", o.ConfigFile, m.ID, m.Type)
+		}
+		if m.Helper && helper != "" {
+			sys.Die("%s: models %q and %q are both marked helper (only one can be)", o.ConfigFile, helper, m.ID)
+		}
+		if m.Helper {
+			helper = m.ID
+		}
+		seen[m.ID] = true
+		o.Catalog = append(o.Catalog, m)
+	}
+	RankByEval(o.ModelCatalog)
+	RankByEval(o.Catalog)
+}
+
+// EvalResult is the result of llm-provision eval for one model, kept in the config file. Score: 25 ledger + 25 plan + 50 coding.
+type EvalResult struct {
+	Date          string  `json:"date" yaml:"date"`
+	Score         float64 `json:"score" yaml:"score"`
+	LedgerFound   int     `json:"ledger_found" yaml:"ledger_found"`
+	LedgerWrong   int     `json:"ledger_wrong" yaml:"ledger_wrong"`
+	LedgerSkipped string  `json:"ledger_skipped,omitempty" yaml:"ledger_skipped,omitempty"`
+	PlanFound     int     `json:"plan_found" yaml:"plan_found"`
+	PlanWrong     int     `json:"plan_wrong" yaml:"plan_wrong"`
+	PlanSkipped   string  `json:"plan_skipped,omitempty" yaml:"plan_skipped,omitempty"`
+	CodingFirst   int     `json:"coding_first" yaml:"coding_first"`
+	CodingFinal   int     `json:"coding_final" yaml:"coding_final"`
+	CodingTotal   int     `json:"coding_total" yaml:"coding_total"`
+	HellaSwag     float64 `json:"hellaswag,omitempty" yaml:"hellaswag,omitempty"`   // old: moved into the perplexity: block when loaded
+	WinoGrande    float64 `json:"winogrande,omitempty" yaml:"winogrande,omitempty"` // old: as HellaSwag
+	Minutes       int     `json:"minutes" yaml:"minutes"`                           // how long the whole eval of this model took
+	LedgerMin     int     `json:"ledger_min,omitempty" yaml:"ledger_min,omitempty"` // minutes per test
+	PlanMin       int     `json:"plan_min,omitempty" yaml:"plan_min,omitempty"`
+	CodingMin     int     `json:"coding_min,omitempty" yaml:"coding_min,omitempty"`
+	// Incomplete: why the result does not count (requests failed on the server side); such a result has no rank.
+	Incomplete string `json:"incomplete,omitempty" yaml:"incomplete,omitempty"`
+}
+
+// PerplexityResult is the result of llm-provision perplexity: llama.cpp's llama-perplexity tool, HellaSwag and
+// WinoGrande (400 tasks each, % correct). Information only: it is not part of the eval score or the rank.
+type PerplexityResult struct {
+	Date       string  `json:"date" yaml:"date"`
+	HellaSwag  float64 `json:"hellaswag,omitempty" yaml:"hellaswag,omitempty"`
+	WinoGrande float64 `json:"winogrande,omitempty" yaml:"winogrande,omitempty"`
+	Minutes    int     `json:"minutes" yaml:"minutes"`
+	Estimated  bool    `json:"estimated,omitempty" yaml:"estimated,omitempty"` // minutes estimated (moved from an eval run that included it)
+}
+
+// Average is the mean of the two scores (the ones that exist), used to order the models.
+func (p PerplexityResult) Average() float64 {
+	n, s := 0.0, 0.0
+	for _, v := range []float64{p.HellaSwag, p.WinoGrande} {
+		if v > 0 {
+			s += v
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return s / n
+}
+
+// movePerplexity moves llama-perplexity scores that older eval runs stored in the eval: block into the perplexity:
+// block; the minutes are the eval's total minus its tests.
+func movePerplexity(m *Model) {
+	e := m.Eval
+	if e == nil || (e.HellaSwag == 0 && e.WinoGrande == 0) {
+		return
+	}
+	if m.Perplexity == nil {
+		m.Perplexity = &PerplexityResult{Date: e.Date, HellaSwag: e.HellaSwag, WinoGrande: e.WinoGrande,
+			Minutes: max(e.Minutes-e.LedgerMin-e.PlanMin-e.CodingMin, 0), Estimated: true}
+	}
+	e.HellaSwag, e.WinoGrande = 0, 0
+}
+
+// The sizes of the eval tests (the eval package checks them against its keys).
+const (
+	EvalLedgerErrors = 20
+	EvalPlanIssues   = 40
+)
+
+// Points are the parts of the score: 25 ledger (found minus wrong), 25 plan (found minus half the wrong lines),
+// 50 coding (cases passed). A skipped test gives 0.
+func (r EvalResult) Points() (ledger, plan, coding float64) {
+	if r.LedgerSkipped == "" {
+		ledger = 25 * float64(max(r.LedgerFound-r.LedgerWrong, 0)) / EvalLedgerErrors
+	}
+	if r.PlanSkipped == "" {
+		plan = 25 * max(float64(r.PlanFound)-float64(r.PlanWrong)/2, 0) / EvalPlanIssues
+	}
+	if r.CodingTotal > 0 {
+		coding = 50 * float64(r.CodingFinal) / float64(r.CodingTotal)
+	}
+	return
+}
+
+// Summary is the one-line result shown in the menu.
+func (r EvalResult) Summary() string {
+	part := func(found, of, wrong int, skipped string) string {
+		if skipped != "" {
+			return "skipped (" + skipped + ")"
+		}
+		return fmt.Sprintf("%d/%d found, %d wrong", found, of, wrong)
+	}
+	s := fmt.Sprintf("score %.1f: ledger %s; plan %s; coding %d/%d (first try %d)", r.Score, part(r.LedgerFound, EvalLedgerErrors, r.LedgerWrong, r.LedgerSkipped),
+		part(r.PlanFound, EvalPlanIssues, r.PlanWrong, r.PlanSkipped), r.CodingFinal, r.CodingTotal, r.CodingFirst)
+	s += fmt.Sprintf(" (%s, %d min)", r.Date, r.Minutes)
+	if r.Incomplete != "" {
+		s = "INCOMPLETE, not ranked (" + r.Incomplete + "): " + s
+	}
+	return s
+}
+
+// RankByEval sets every model's rank from its eval score (eval is the only ranking): 1 is the best score, "=" marks a tie; a model without a complete eval result has no rank.
+func RankByEval(l []Model) {
+	var idx []int
+	for i := range l {
+		l[i].Rank = ""
+		l[i].EvalScore = ""
+		if l[i].Eval != nil && l[i].Eval.Incomplete == "" {
+			idx = append(idx, i)
+		}
+	}
+	sort.SliceStable(idx, func(a, b int) bool { return l[idx[a]].Eval.Score > l[idx[b]].Eval.Score })
+	pos := 0
+	for k, i := range idx {
+		s := l[i].Eval.Score
+		if k == 0 || s < l[idx[k-1]].Eval.Score {
+			pos = k + 1
+		}
+		l[i].Rank = strconv.Itoa(pos)
+		if (k > 0 && s == l[idx[k-1]].Eval.Score) || (k+1 < len(idx) && s == l[idx[k+1]].Eval.Score) {
+			l[i].Rank += "="
+		}
+	}
+}

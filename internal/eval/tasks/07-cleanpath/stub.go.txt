@@ -1,0 +1,6 @@
+package task
+
+// Clean returns the cleaned form of a slash-separated path.
+func Clean(p string) string {
+	return p
+}

@@ -1,0 +1,6 @@
+package task
+
+// ParseKV parses "key=value; key2='quoted; value'; flag" settings.
+func ParseKV(s string) (map[string]string, error) {
+	return nil, nil
+}

@@ -1,0 +1,6 @@
+package task
+
+// Wrap fills the words of text into lines of at most width runes.
+func Wrap(text string, width int) []string {
+	return nil
+}
