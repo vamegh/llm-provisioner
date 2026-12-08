@@ -1,0 +1,895 @@
+# llm-provision configuration
+# ==============================================================================
+# This is the ONLY configuration file of llm-provision: /etc/llm-provision/config.yaml
+# (another file can be chosen with --config /path/file.yaml).
+#
+# How it works
+#   * Every key is optional. A missing key uses the default shown here.
+#   * Command-line flags override the file for that run.
+#   * install / configure write the settings they used back into this file. Only
+#     the values of changed keys are replaced; your comments and the key order
+#     stay. The previous file is kept as config.yaml.bak-llmprov-<time>.
+#   * Unknown keys are an error (so typos are caught).
+#   * Numbers are accepted for text settings, but quote versions so no digit is lost:
+#     rocm_series: "10.10" (unquoted this would become 10.1)
+# ==============================================================================
+
+# ---- GPU memory and kernel ---------------------------------------------------
+
+# GiB of system memory the GPU may use (the TTM / GTT limit, written to
+# /etc/modprobe.d). "auto" = installed RAM minus about 4 GiB for the OS.
+# Use a quoted number ("112") if you see out-of-memory kills.
+gtt_gib: "auto"
+
+# IOMMU setting on the kernel command line.
+#   off     amd_iommu=off. Measured 0-10 % faster. The NPU does not work.
+#   pt      iommu=pt. The NPU works. (npu: true forces this.)
+#   default leave the kernel default.
+iommu: "off"
+
+# External GPU on an OcuLink / Thunderbolt dock (for example an RX 9070 XT).
+#   auto = use it if found, "yes" = require it, "no" = ignore it.
+egpu: "auto"
+
+# The GPU memory limits (ttm pages_limit, amdgpu runpm) are written to
+# /etc/modprobe.d and never touch the boot loader. The only kernel command-line
+# parameter left is the IOMMU one (amd_iommu=off or iommu=pt, see "iommu" above).
+# true = do not edit the boot loader for it (GRUB, systemd-boot, Limine, ...);
+# the tool then only prints the parameter for you to add yourself.
+skip_cmdline: false
+
+# true = move to the newest kernel, Mesa and AMD GPU firmware (Debian: from
+# trixie-backports). Recommended for Strix Halo.
+kernel_upgrade: true
+
+# PCI device ids (vendor 1002, hex, space separated) that are the Strix Halo
+# iGPU. Every other AMD GPU counts as the external GPU. 1586 = Ryzen AI Max+ 395.
+igpu_ids: "1586"
+
+# Which GPU comes first (device 0) when an external GPU is connected: igpu | egpu.
+# The model settings name devices by number (Vulkan0, ROCm0, ...).
+gpu_first: "igpu"
+
+# NPU (XDNA 2): Lemonade's FastFlowLM backend (flm:npu, brings its own runtime) for the catalog entries
+# with recipe: flm. true also sets iommu=pt (the NPU driver needs it). Needs a reboot, then setup again.
+npu: false
+
+# ---- Storage -----------------------------------------------------------------
+
+# Second disk. Without one, everything stays on the system disk. With one, it is
+# mounted at data_mount and holds two folders: models (extra models folder of
+# Lemonade) and containers (podman storage). Nothing is moved off the system disk.
+# The disk can be added at install time or later (then run: sudo llm-provision storage).
+#   none                    do not use a second disk
+#   auto                    use the one other disk (stops if there are several)
+#   /dev/disk/by-id/...     use exactly this disk
+#   ask                     not decided yet: sudo llm-provision setup asks (Storage)
+# After the disk is set up, the tool writes the disk it used here.
+data_disk: "ask"
+
+# Mount point of the second disk. It must not exist yet (the tool stops if it does).
+data_mount: "/opt/llm"
+
+# Filesystem when the disk is formatted: auto (same as the system disk) | ext4 | btrfs.
+data_fs: "auto"
+
+# A disk that already has a filesystem:
+#   ask      show it and ask: keep it or format it (and which filesystem)
+#   keep     mount it as it is
+#   format   erase it and format it with data_fs (you still type the device path to confirm)
+# A blank disk is always formatted (after you type its path). After the disk is set up,
+# the tool sets this to keep, so a later run never formats it again.
+data_format: "ask"
+
+# GB of free space kept back on each disk when models are chosen (also set in the model
+# menu: r).
+reserve_gb: 20
+
+# ---- Lemonade server ---------------------------------------------------------
+
+# lan = reachable from your home network (protected by an API key),
+# localhost = this machine only.
+listen: "lan"
+
+# API port. Clients use http://<host>:<port>/api/v1
+port: 13305
+
+# Extra networks allowed through the firewall (only used by --firewall).
+# "auto" = detect the LAN; or a comma list: "192.168.1.0/24,192.168.100.0/24".
+lan_cidr: "auto"
+
+# Firewall (nftables): only the LAN may reach ssh, the Lemonade API and (when dsh is on) the dsh web UI.
+firewall: false
+
+# SSH hardening: key-only login, no root login, a new random port, only the listed users.
+ssh_harden: false
+
+# ---- ROCm and llama.cpp ------------------------------------------------------
+
+# Install the ROCm packages and build llama.cpp with HIP. false = Vulkan only.
+rocm: true
+
+# ROCm series on Debian: "latest" or a quoted version such as "10.2".
+rocm_series: "latest"
+
+# How llama.cpp is obtained.
+#   source  build the newest upstream tag here (ROCm + Vulkan)
+#   aur     CachyOS: AUR package
+#   system  use the distribution package
+#   none    do not install llama.cpp
+llamacpp: "source"
+
+# Tag to build instead of the newest, for example "b12805". "latest" = newest.
+llamacpp_ref: "latest"
+
+# GPU architectures to compile for. "auto" = the iGPU plus the external GPU,
+# or a list such as "gfx1151;gfx1201".
+hip_targets: "auto"
+
+# Old llama.cpp builds kept for `llm-provision rollback`.
+keep_builds: 2
+
+# Compile jobs. "auto" or a quoted number ("8").
+build_jobs: "auto"
+
+# ---- Optional parts ----------------------------------------------------------
+
+# earlyoom: kills the biggest process before the kernel runs out of memory.
+earlyoom: false
+
+# Small zram swap (Debian).
+zram: false
+
+# ComfyUI, installed natively (PyTorch ROCm wheels + ComfyUI-GGUF), served on
+# 127.0.0.1:8188.
+comfyui: false
+
+# GPU used by ComfyUI: auto (external GPU if present, else iGPU) | igpu | egpu.
+comfyui_gpu: "auto"
+
+# PyTorch wheel index. Empty = https://download.pytorch.org/whl/rocm10.0
+comfyui_torch_index: ""
+
+# vLLM: Lemonade's vLLM backend (vllm:rocm, about 10 GB). It serves Hugging Face models in their own
+# format (FP16, FP8, AWQ; not GGUF): the catalog entries with recipe: vllm. Experimental in Lemonade.
+vllm: false
+
+# DeepSeek Harness (dsh): a coding agent with a web UI, run as a service by the sudo user and
+# reachable on the LAN at http://<server>:<dsh_port>. Node.js 24 and dsh are installed in /opt;
+# dsh's data and workspaces live in ~/dsh of that user. Uses the Lemonade models and its MCP tools.
+dsh: false
+
+# Port of the dsh web UI.
+dsh_port: 3080
+
+# ---- Network hardening (only used with --firewall / --ssh-harden) -------------
+
+# Extra users that may log in over ssh, comma separated. You (the sudo user)
+# are always included.
+ssh_users: ""
+
+# Hugging Face accounts the update check (sudo llm-provision models --update, or u in the menu) searches
+# for new GGUF models. An empty list [] allows every account.
+trusted_publishers:
+  - unsloth
+  - ISTA-DASLab
+  - huihui-ai
+  - peasantsmith
+
+# ---- Models (managed by llm-provision) -----------------------------------------
+# Every model the tool knows. This list is MANAGED BY llm-provision: the model
+# menu (sudo llm-provision models) sets "install", "disk" and "context_size", and
+# its Update button adds new models. You can also edit it by hand.
+#
+# Fields of an entry:
+#   id              short name used by the tool
+#   description     shown in the menu
+#   type            chat (default) | stt (speech to text) | tts (voice) | embedding | rerank | audio
+#   family          the base model family (Qwen, DeepSeek, ...); abliterated and other builds of a model
+#                   belong to its family. The menu groups by type, then family.
+#   install         true = downloaded and set up in Lemonade; false = not installed
+#                   (a model that is installed and set to false is deleted)
+#   disk            system (default) | data (the second disk, see data_disk). Changing it moves the model.
+#   context_size    context in tokens; 0 or missing = options.ctx (the recommended value)
+#   lemonade_name   the model's name in Lemonade (and in OpenCode)
+#   source          owner/repo:VARIANT on Hugging Face; VARIANT = a folder (UD-Q4_K_XL), a file
+#                   name, or part of a file name (Q4_K_M). mmproj = the vision file in that repo.
+#   hf              instead of source, for repos with an unusual layout: hf.files (repo, dir,
+#                   include globs), hf.links (link -> target), hf.expose (globs: the main model file
+#                   and the vision file), hf.readme (text written next to the model)
+# Files go to /var/lib/llm-provision/models (system disk) or <data_mount>/models (second disk);
+# the tool downloads them from Hugging Face and registers them in Lemonade by path.
+#   size_gb         download size (disk check)
+#   ram_gib         memory the model needs at its recommended context (options.ctx)
+#   kv_gib_per_100k memory the KV cache adds per 100,000 tokens of context (0 or missing = unknown). With it the
+#                   menu shows the largest context per GPU set and the tool picks one GPU or both from the
+#                   chosen context; without it ram_gib stays fixed and the dgpu entry decides.
+#   needs_dgpu      true = only with an external GPU
+#   native_ctx      the longest context the model supports (from its GGUF header)
+#   tested_ctx      the longest context that passed a real prompt on this kind of machine (missing = not tested)
+#   speed_tps       measured generation speed in tokens/s (llama-bench tg128, configured backend); missing = not
+#                   measured. speed_estimate: true marks a number that is an estimate.
+#   rank            calculated from eval (1 is the best score, "=" a tie); missing = no eval result yet
+#   notes           shown in the help pane
+#   sampling        the maker's recommended sampling (temp, top_p, top_k, min_p,
+#                   repeat_penalty, presence_penalty; source = where the values come from)
+#   options         Lemonade load options: ctx (recommended context), backend (vulkan | rocm),
+#                   device (Vulkan0, ROCm0, "Vulkan0,Vulkan1"; empty = first GPU), args
+#                   (extra llama-server arguments; "-ngl all -fit off" is always added)
+#   dgpu            optional: replaces options when an external GPU is present
+#   abilities       what the model does natively: vision, tts, stt, image, tools (vision is also implied by mmproj).
+#                   A chat model without vision gets image requests routed to a vision model (Lemonade router).
+#   helper          true = the small helper model (OpenCode / dsh subagent, titles and summaries); only one
+#                   model can be the helper (h in the models menu). Its Lemonade name ends in -Helper.
+#   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
+#                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
+#   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
+#   eval            written by llm-provision eval (date, score, ledger / plan / coding results, minutes); the
+#                   rank is calculated from the scores
+# Hugging Face token for gated repos: environment variable HF_TOKEN.
+model_catalog:
+  - id: flashnext-q4kxl
+    description: 'Qwen3.8-Flash-Next Q4_K_XL: strong all-round model (MoE, vision, tools)'
+    type: chat
+    family: Qwen
+    install: true
+    source: unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
+    lemonade_name: Qwen3.8-Flash-Next-GGUF-UD-Q4_K_XL
+    mmproj: mmproj-BF16.gguf
+    size_gb: 112
+    ram_gib: 112
+    kv_gib_per_100k: 2.3
+    native_ctx: 262144
+    tested_ctx: 262144
+    speed_tps: 26.4
+    notes: '-lzm on keeps the 27 GiB n-gram table on the SSD (35 GiB less RAM, same speed). Speed: llama-bench tg128, Vulkan. KV: 12 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
+  - id: flashnext-iq4xs
+    description: 'Qwen3.8-Flash-Next IQ4_XS: same model, smaller file (94 GB)'
+    type: chat
+    family: Qwen
+    install: false
+    source: unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS
+    lemonade_name: Qwen3.8-Flash-Next-GGUF-UD-IQ4_XS
+    mmproj: mmproj-BF16.gguf
+    size_gb: 94
+    ram_gib: 96
+    kv_gib_per_100k: 2.3
+    native_ctx: 262144
+    tested_ctx: 65536
+    speed_tps: 29.7
+    notes: 'Same model, 7 GB smaller. Loads at 262144 with a short prompt. Speed: tg128, Vulkan. KV: 12 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
+  - id: qwen38-27b
+    description: 'Qwen3.8-27B dense, vision, MTP: precise (~26 t/s with MTP)'
+    type: chat
+    family: Qwen
+    install: true
+    source: unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q4_K_XL.gguf
+    lemonade_name: Qwen3.8-27B-GGUF
+    mmproj: mmproj-F16.gguf
+    size_gb: 19
+    ram_gib: 36
+    kv_gib_per_100k: 6.1
+    native_ctx: 262144
+    tested_ctx: 65536
+    speed_tps: 12.0
+    notes: 'Loads at 262144 with a short prompt. ram_gib raised from 24 (file + KV at 262144 + 2 GiB). KV: 16 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: rocm
+  - id: qwen4-35b
+    description: 'Qwen4-35B-A3B Q4_K_XL: MoE 3B active, very fast, 1M ctx, vision, MTP'
+    type: chat
+    family: Qwen
+    install: false
+    lemonade_name: Qwen4-35B-A3B-UD-Q4_K_XL
+    hf:
+      files:
+        - repo: unsloth/Qwen4-35B-A3B-GGUF
+          dir: Qwen4-35B-A3B
+          include:
+            - UD-Q4_K_XL/*.gguf
+            - mmproj-BF16.gguf
+      expose:
+        - Qwen4-35B-A3B/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-*.gguf
+        - Qwen4-35B-A3B/mmproj-BF16.gguf
+      readme: unsloth/Qwen4-35B-A3B-GGUF UD-Q4_K_XL (2 shards; shard 2 = engram table, read from disk with -lzm on) + mmproj-BF16.
+    size_gb: 38
+    ram_gib: 40
+    kv_gib_per_100k: 1.9
+    native_ctx: 1048576
+    notes: 'Needs a llama.cpp build from December 2026 or later. KV: 10 full-attention layers, f16 cache (estimate).'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Unsloth Qwen4 guide (unsloth.ai/docs/models/qwen4), thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
+  - id: gpt-oss-20b
+    description: 'gpt-oss-20b: very fast small model for quick tasks (~80 t/s)'
+    type: chat
+    family: gpt-oss
+    install: false
+    source: unsloth/gpt-oss-20b-GGUF:Q4_K_M
+    lemonade_name: gpt-oss-20b-GGUF
+    size_gb: 12
+    ram_gib: 16
+    kv_gib_per_100k: 2.3
+    native_ctx: 131072
+    speed_tps: 82.1
+    notes: 'Speed: tg128, Vulkan; 165 t/s on the RX 9070 XT alone (fits in 16 GB). Loads at 131072 with a short prompt. KV: 12 full layers, the others use a 128-token window.'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'OpenAI gpt-oss README (temperature 1.0, top_p 1.0); Unsloth guide: top_k 0, min_p 0'
+    options:
+      ctx: 131072
+      backend: vulkan
+  - id: glm53-flash
+    description: 'GLM-5.3-Flash Q2_K_XL: thorough reasoning (slow, ~18 t/s)'
+    type: chat
+    family: GLM
+    install: false
+    source: unsloth/GLM-5.3-Flash-GGUF:UD-Q2_K_XL
+    lemonade_name: GLM-5.3-Flash-GGUF-UD-Q2_K_XL
+    mmproj: mmproj-BF16.gguf
+    size_gb: 109
+    ram_gib: 112
+    kv_gib_per_100k: 1.3
+    native_ctx: 1048576
+    tested_ctx: 524288
+    speed_tps: 18.1
+    notes: '524288 passed a real prompt (on both GPUs); 1048576 fails to load. With the external GPU raise the context (c). KV: 12 attention layers, latent cache (estimate).'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 0
+      min_p: 0
+      source: 'Z.ai GLM-5.3-Flash card + Unsloth guide: temperature 1.0, top_p 0.95 (DeepSWE: 0.95 / 1.0); top_k 0 / min_p 0: the maker''s numbers are measured on vLLM/transformers where both are off; llama.cpp''s defaults (top_k 40, min_p 0.05) would cut the distribution'
+    options:
+      ctx: 131072
+      backend: vulkan
+  - id: gemma4-31b
+    description: 'Gemma 4 31B: short, accurate answers, vision'
+    type: chat
+    family: Gemma
+    install: false
+    source: unsloth/gemma-4-31B-it-GGUF:UD-Q4_K_XL
+    lemonade_name: gemma-4-31B-it-GGUF-UD-Q4_K_XL
+    mmproj: mmproj-BF16.gguf
+    size_gb: 20
+    ram_gib: 42
+    kv_gib_per_100k: 7.6
+    native_ctx: 262144
+    tested_ctx: 262144
+    speed_tps: 11.3
+    notes: 'Short, accurate answers. ram_gib raised from 24 (file + KV at 262144 + 2 GiB). Speed: tg128, Vulkan. KV: 10 global layers; the 50 window layers keep a fixed 1024 tokens.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 64
+      min_p: 0
+      source: 'Google Gemma 4 card + Unsloth guide: temperature 1.0, top_p 0.95, top_k 64; min_p 0: the maker''s numbers are measured on vLLM/transformers where both are off; llama.cpp''s defaults (top_k 40, min_p 0.05) would cut the distribution'
+    options:
+      ctx: 262144
+      backend: vulkan
+  - id: gpt-oss-120b
+    description: 'gpt-oss-120b: fast big model for chat and drafts, not for data-safety work'
+    type: chat
+    family: gpt-oss
+    install: false
+    source: unsloth/gpt-oss-120b-GGUF:Q4_K_M
+    lemonade_name: gpt-oss-120b-GGUF
+    size_gb: 63
+    ram_gib: 72
+    kv_gib_per_100k: 3.4
+    native_ctx: 131072
+    tested_ctx: 65536
+    speed_tps: 59.9
+    notes: 'Fast. Loads at 131072 with a short prompt. Speed: tg128, Vulkan. KV: 18 full layers, the others use a 128-token window.'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'OpenAI gpt-oss README (temperature 1.0, top_p 1.0); Unsloth guide: top_k 0, min_p 0'
+    options:
+      ctx: 131072
+      backend: vulkan
+  - id: dsv41-coder
+    description: 'DeepSeek-V4.1 Flash Coder (expert-pruned IQ2_XXS): deep code and data audits; 1M context; 110 GB Engram table stays on SSD'
+    type: chat
+    family: DeepSeek
+    install: false
+    lemonade_name: DeepSeek-V4.1-Flash-Coder-IQ2_XXS
+    hf:
+      files:
+        - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF
+          dir: ISTA-DeepSeek-V4.1-Flash-Coder
+          include:
+            - IQ2_XXS/*.gguf
+        - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF
+          dir: ISTA-DeepSeek-V4.1-Flash
+          include:
+            - DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+      links:
+        - link: ISTA-DeepSeek-V4.1-Flash-Coder/IQ2_XXS/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-IQ2_XXS-00006-of-00006.gguf
+          target: ISTA-DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+      expose:
+        - ISTA-DeepSeek-V4.1-Flash-Coder/IQ2_XXS/*.gguf
+    size_gb: 183
+    ram_gib: 80
+    kv_gib_per_100k: 5.5
+    native_ctx: 1048576
+    tested_ctx: 1048576
+    speed_tps: 21.7
+    notes: '1M context passed a real prompt. Use DeepSeek sampling; the default sampling looped once (reasoning loop, 9 h). Speed: tg128, Vulkan. KV: ratio-1 and ratio-2 compressed layers; ram_gib 80 includes about 58 GiB of KV at 1M.'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'DeepSeek model card + Unsloth guide: temperature 1.0, top_p 1.0, top_k and min_p disabled'
+    options:
+      ctx: 1048576
+      backend: vulkan
+      args: -lm mmap
+  - id: mistral-small-4
+    description: 'Mistral Small 4 119B Q4_K_XL: fast (~23 t/s), 1M context'
+    type: chat
+    family: Mistral
+    install: false
+    source: unsloth/Mistral-Small-4-119B-2603-GGUF:UD-Q4_K_XL
+    lemonade_name: Mistral-Small-4-119B-2603-GGUF-UD-Q4_K_XL
+    mmproj: mmproj-BF16.gguf
+    size_gb: 75
+    ram_gib: 94
+    kv_gib_per_100k: 2.15
+    native_ctx: 1048576
+    tested_ctx: 1048576
+    speed_tps: 32.4
+    notes: 'Fast, 1M context passed a real prompt. ram_gib raised from 80 (file + KV at 1M + 2 GiB; the probe used about 98 GiB). Speed: tg128, Vulkan. KV: latent cache.'
+    sampling:
+      temp: 0.7
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'Mistral Small 4 card: temperature 0.7 with reasoning (0.0-0.7 without); top_p 1.0 / top_k 0 / min_p 0: the vLLM defaults Mistral''s examples run with'
+    options:
+      ctx: 1048576
+      backend: vulkan
+  - id: qwen35-122b
+    description: 'Qwen3.5-122B-A10B Q4_K_XL: older Qwen'
+    type: chat
+    family: Qwen
+    install: false
+    source: unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL
+    lemonade_name: Qwen3.5-122B-A10B-GGUF
+    mmproj: mmproj-F16.gguf
+    size_gb: 78
+    ram_gib: 81
+    kv_gib_per_100k: 2.3
+    native_ctx: 262144
+    tested_ctx: 65536
+    speed_tps: 23.1
+    notes: 'Older Qwen, shallow. Loads at 262144 with a short prompt. Speed: tg128, Vulkan. KV: 12 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 1.5
+      source: Qwen3.5 model card + Unsloth guide, thinking mode general tasks (the GGUF carries the precise-coding profile temp 0.6, presence 0)
+    options:
+      ctx: 262144
+      backend: vulkan
+  - id: qwen3-coder-30b
+    description: 'Qwen3-Coder-30B-A3B Q4_K_M: fast coder (~80 t/s), good tool calls'
+    type: chat
+    family: Qwen
+    install: false
+    source: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
+    lemonade_name: Qwen3-Coder-30B-A3B-Instruct-GGUF
+    size_gb: 19
+    ram_gib: 44
+    kv_gib_per_100k: 9.2
+    native_ctx: 262144
+    tested_ctx: 65536
+    speed_tps: 92.8
+    notes: 'ram_gib raised from 24 (file + KV at 262144 + 2 GiB; the KV is large: 9.2 GiB per 100k). Loads at 262144 with a short prompt. Speed: tg128, Vulkan.'
+    sampling:
+      temp: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1.05
+      source: Qwen3-Coder model card + Unsloth guide (llama.cpp command adds min_p 0)
+    options:
+      ctx: 262144
+      backend: vulkan
+  - id: dsv4-flash-iq3s
+    description: 'DeepSeek-V4-Flash IQ3_S: 524k context (1M too tight), ~15 t/s'
+    type: chat
+    family: DeepSeek
+    install: false
+    source: unsloth/DeepSeek-V4-Flash-GGUF:UD-IQ3_S
+    lemonade_name: DeepSeek-V4-Flash-GGUF-UD-IQ3_S
+    size_gb: 117
+    ram_gib: 116
+    kv_gib_per_100k: 1.03
+    native_ctx: 1048576
+    tested_ctx: 524288
+    speed_tps: 15.7
+    notes: '524288 passed a real prompt; 1M went below 4 GiB free. ram_gib raised from 112 (file + KV at 524288 + 2 GiB). Speed: tg128, ROCm. KV: compressed attention (ratios 4 and 128); matches the 1M probe.'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'DeepSeek model card + Unsloth guide: temperature 1.0, top_p 1.0, top_k and min_p disabled'
+    options:
+      ctx: 524288
+      backend: rocm
+  - id: dsv4-flash-iq3xxs
+    description: 'DeepSeek-V4-Flash IQ3_XXS: 1M context, ~15 t/s'
+    type: chat
+    family: DeepSeek
+    install: false
+    source: unsloth/DeepSeek-V4-Flash-GGUF:UD-IQ3_XXS
+    lemonade_name: DeepSeek-V4-Flash-GGUF-UD-IQ3_XXS
+    size_gb: 103
+    ram_gib: 109
+    kv_gib_per_100k: 1.03
+    native_ctx: 1048576
+    tested_ctx: 1048576
+    speed_tps: 15.9
+    notes: '1M context passed a real prompt. ram_gib raised from 104 (file + KV at 1M + 2 GiB). Speed: tg128, ROCm. KV: compressed attention (ratios 4 and 128); matches the 1M probe.'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'DeepSeek model card + Unsloth guide: temperature 1.0, top_p 1.0, top_k and min_p disabled'
+    options:
+      ctx: 1048576
+      backend: rocm
+  - id: dsv41-iq1m
+    description: 'DeepSeek-V4.1-Flash IQ1_M (748B, unpruned): deepest number and reference checks; slow'
+    type: chat
+    family: DeepSeek
+    install: false
+    lemonade_name: DeepSeek-V4.1-Flash-IQ1_M
+    hf:
+      files:
+        - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF
+          dir: ISTA-DeepSeek-V4.1-Flash
+          include:
+            - DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ1_M-0000[1-5]-of-00006.gguf
+            - DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+            - mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf
+      links:
+        - link: ISTA-DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ1_M-00006-of-00006.gguf
+          target: DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+      expose:
+        - ISTA-DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ1_M-*.gguf
+        - ISTA-DeepSeek-V4.1-Flash/mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf
+    size_gb: 232
+    ram_gib: 112
+    kv_gib_per_100k: 5.5
+    native_ctx: 1048576
+    tested_ctx: 262144
+    speed_tps: 22.1
+    notes: 'Deepest number checks, slow. 262144 passed a real prompt on both GPUs; 524288 went below 4 GiB free. With the external GPU raise the context (c). Speed: tg128, Vulkan. KV: ratio-1 and ratio-2 layers (matches the 524k limit).'
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'DeepSeek model card + Unsloth guide: temperature 1.0, top_p 1.0, top_k and min_p disabled'
+    options:
+      ctx: 65536
+      backend: vulkan
+      args: -lm mmap
+  - id: dsv41-iq2xxs
+    description: 'DeepSeek-V4.1-Flash IQ2_XXS (unpruned): needs both GPUs, 98k context'
+    type: chat
+    family: DeepSeek
+    install: false
+    lemonade_name: DeepSeek-V4.1-Flash-IQ2_XXS
+    hf:
+      files:
+        - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF
+          dir: ISTA-DeepSeek-V4.1-Flash
+          include:
+            - DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-0000[1-5]-of-00006.gguf
+            - DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+            - mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf
+      links:
+        - link: ISTA-DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-00006-of-00006.gguf
+          target: DeepSeek-V4.1-Flash-Engram-IQ4_NL.gguf
+      expose:
+        - ISTA-DeepSeek-V4.1-Flash/DeepSeek-V4.1-Flash-1017-GSQ-RCO-IQ2_XXS-*.gguf
+        - ISTA-DeepSeek-V4.1-Flash/mmproj-DeepSeek-V4.1-Flash-1017-BF16.gguf
+    size_gb: 250
+    ram_gib: 128
+    kv_gib_per_100k: 5.5
+    native_ctx: 1048576
+    tested_ctx: 98304
+    speed_tps: 21.2
+    notes: 'Needs both GPUs. 98304 is the tested safe value; real prompts above about 131k ran out of system RAM. ram_gib raised from 112 so the estimate matches that limit. Speed: tg128, layer split.'
+    needs_dgpu: true
+    sampling:
+      temp: 1
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'DeepSeek model card + Unsloth guide: temperature 1.0, top_p 1.0, top_k and min_p disabled'
+    options:
+      ctx: 98304
+      backend: vulkan
+      device: Vulkan0,Vulkan1
+      args: -lm mmap
+  - id: hy4-maya-l
+    description: 'Hy4-Flash Maya-L IQ4_XS (Tencent Hy4 fine-tune): 1M context, text only (its vision file fails on current llama.cpp)'
+    type: chat
+    family: Hunyuan
+    install: false
+    lemonade_name: Hy4-Flash-Maya-L-IQ4_XS
+    hf:
+      files:
+        - repo: peasantsmith/Hy4-Flash-Maya-GGUF
+          dir: Hy4-Flash-Maya
+          include:
+            - Maya-L/Hy4-Flash-Maya-L-IQ4_XS-*.gguf
+      expose:
+        - Hy4-Flash-Maya/Maya-L/Hy4-Flash-Maya-L-IQ4_XS-*.gguf
+    size_gb: 154
+    ram_gib: 96
+    kv_gib_per_100k: 1.3
+    native_ctx: 1048576
+    tested_ctx: 1048576
+    speed_tps: 17.9
+    notes: 'Speed: tg128, Vulkan. KV: 12 full-attention layers, latent cache.'
+    sampling:
+      temp: 0.9
+      top_p: 1
+      top_k: 0
+      min_p: 0
+      source: 'Hy4-Flash-Maya GGUF card (Tencent Hy4 settings): temperature 0.9, top_p 1.0, top_k off; do not use temperature 0 (thinking loops); min_p 0: the maker''s numbers are measured on vLLM/transformers where both are off; llama.cpp''s defaults (top_k 40, min_p 0.05) would cut the distribution'
+    options:
+      ctx: 1048576
+      backend: vulkan
+  - id: abl-flashnext-q4kxl
+    description: 'ABLITERATED Qwen3.8-Flash-Next Q4_K_XL (huihui-ai v2): safety refusals removed'
+    type: chat
+    family: Qwen
+    install: true
+    lemonade_name: Qwen3.8-Flash-Next-ABLITERATED-UNCENSORED-UD-Q4_K_XL
+    hf:
+      files:
+        - repo: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF
+          dir: Huihui-Qwen3.8-Flash-Next-abliterated-v2
+          include:
+            - unsloth-UD-Q4_K_XL-V2/Qwen3.8-Flash-Next-UD-Q4_K_XL-*.gguf
+            - mmproj-Qwen3.8-Flash-Next-BF16.gguf
+      expose:
+        - Huihui-Qwen3.8-Flash-Next-abliterated-v2/unsloth-UD-Q4_K_XL-V2/Qwen3.8-Flash-Next-UD-Q4_K_XL-*.gguf
+        - Huihui-Qwen3.8-Flash-Next-abliterated-v2/mmproj-Qwen3.8-Flash-Next-BF16.gguf
+      readme: 'ABLITERATED / UNCENSORED: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF (unsloth-UD-Q4_K_XL-V2).'
+    size_gb: 114
+    ram_gib: 112
+    kv_gib_per_100k: 2.3
+    native_ctx: 262144
+    tested_ctx: 262144
+    notes: 'Usable, no refusals or loops, thinner than the stock model. Speed not measured; same architecture and size as the stock build (26 t/s). KV: 12 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
+  - id: abl-flashnext-iq4xs
+    description: 'ABLITERATED Qwen3.8-Flash-Next IQ4_XS (huihui-ai v2): safety refusals removed'
+    type: chat
+    family: Qwen
+    install: false
+    lemonade_name: Qwen3.8-Flash-Next-ABLITERATED-UNCENSORED-UD-IQ4_XS
+    hf:
+      files:
+        - repo: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF
+          dir: Huihui-Qwen3.8-Flash-Next-abliterated-v2
+          include:
+            - unsloth-UD-IQ4_XS/*.gguf
+            - mmproj-Qwen3.8-Flash-Next-BF16.gguf
+      expose:
+        - Huihui-Qwen3.8-Flash-Next-abliterated-v2/unsloth-UD-IQ4_XS/*.gguf
+        - Huihui-Qwen3.8-Flash-Next-abliterated-v2/mmproj-Qwen3.8-Flash-Next-BF16.gguf
+      readme: 'ABLITERATED / UNCENSORED: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF (unsloth-UD-IQ4_XS).'
+    size_gb: 95
+    ram_gib: 96
+    kv_gib_per_100k: 2.3
+    native_ctx: 262144
+    notes: 'loads at 262144 with a short prompt. Same architecture and size as the stock IQ4_XS (30 t/s), not measured. KV: 12 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
+  - id: abl-27b-iq4xs
+    description: 'ABLITERATED Qwen3.8-27B IQ4_XS (huihui-ai): safety refusals removed'
+    type: chat
+    family: Qwen
+    install: false
+    lemonade_name: Qwen3.8-27B-ABLITERATED-UNCENSORED-UD-IQ4_XS
+    hf:
+      files:
+        - repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF
+          dir: Huihui-Qwen3.8-27B-abliterated
+          include:
+            - Huihui-Qwen3.8-27B-abliterated-UD-IQ4_XS.gguf
+            - mmproj-model-bf16.gguf
+      expose:
+        - Huihui-Qwen3.8-27B-abliterated/Huihui-Qwen3.8-27B-abliterated-UD-IQ4_XS.gguf
+        - Huihui-Qwen3.8-27B-abliterated/mmproj-model-bf16.gguf
+      readme: 'ABLITERATED / UNCENSORED: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF (UD-IQ4_XS).'
+    size_gb: 16
+    ram_gib: 33
+    kv_gib_per_100k: 6.1
+    native_ctx: 262144
+    speed_tps: 14.6
+    speed_estimate: true
+    notes: 'Speed estimated from the stock 27B (12.3 t/s) scaled by file size. ram_gib raised from 20 (file + KV at 262144 + 2 GiB). KV: 16 full-attention layers, f16 cache.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Qwen3.8 model card + Unsloth guide, thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: rocm
+  - id: qwen35-4b-helper
+    description: 'Qwen3.5-4B (MTP) helper: small, fast, vision; thinking off. Titles, summaries and subagent work next to the big model'
+    type: chat
+    family: Qwen
+    install: false
+    helper: true
+    abilities:
+      - vision
+      - tools
+    source: unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf
+    lemonade_name: Qwen3.5-4B-MTP
+    mmproj: mmproj-F16.gguf
+    size_gb: 4
+    ram_gib: 8
+    kv_gib_per_100k: 3.7
+    native_ctx: 262144
+    speed_tps: 80
+    notes: 'Measured as the helper: thinking off, 0.3-8 s per job, 73-84 t/s; best summary, code question partly wrong. Thinking off with --reasoning off (Lemonade''s own default for its small model); MTP drafting with --spec-type draft-mtp (the tested run used it). Runs on the external GPU when there is one, else next to the main model when both fit. KV: estimate (Qwen3.5 hybrid attention, about a quarter of 36 layers full attention, f16 cache).'
+    sampling:
+      temp: 0.7
+      top_p: 0.8
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 1.5
+      source: 'Qwen non-thinking sampling (Unsloth guide)'
+    options:
+      ctx: 32768
+      backend: vulkan
+      args: --reasoning off --spec-type draft-mtp
+  - id: qwen36-35b-fp8-vllm
+    description: 'Qwen3.6-35B-A3B FP8 on vLLM (MoE, vision, tools): needs vLLM (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.6-35B-A3B-FP8-vLLM-lowconc
+    recipe: vllm
+    size_gb: 36
+    ram_gib: 48
+    notes: 'Lemonade built-in vLLM model (Qwen/Qwen3.6-35B-A3B-FP8, low-concurrency settings), downloaded and run by Lemonade. Not measured on this tool yet.'
+    options:
+      ctx: 131072
+    abilities:
+      - vision
+      - tools
+  - id: qwen36-27b-fp8-vllm
+    description: 'Qwen3.6-27B FP8 on vLLM (dense, vision, tools): needs vLLM (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.6-27B-FP8-vLLM-lowconc
+    recipe: vllm
+    size_gb: 28
+    ram_gib: 40
+    notes: 'Lemonade built-in vLLM model (Qwen/Qwen3.6-27B-FP8, low-concurrency settings), downloaded and run by Lemonade. Not measured on this tool yet.'
+    options:
+      ctx: 131072
+    abilities:
+      - vision
+      - tools
+  - id: gemma4-e4b-npu
+    description: 'Gemma 4 E4B on the NPU (FastFlowLM): small and low-power, leaves the GPU free; needs the NPU (setup, Optional)'
+    type: chat
+    family: Gemma
+    install: false
+    pull: gemma4-it-e4b-FLM
+    recipe: flm
+    size_gb: 6
+    ram_gib: 1
+    notes: 'Lemonade FastFlowLM model; it runs on the NPU, not the GPU (system memory, not the GPU memory limit). Not measured on this tool yet.'
+    options:
+      ctx: 32768
+  - id: kokoro-v1
+    description: 'Kokoro v1: voice (text to speech), served by Lemonade (/api/v1/audio/speech, MCP lemonade_text_to_speech)'
+    type: tts
+    family: Kokoro
+    install: false
+    pull: kokoro-v1
+    size_gb: 1
+    ram_gib: 1
+    notes: 'Lemonade registry model (recipe kokoro), downloaded and run by Lemonade itself. Loaded on demand when called; it does not use a chat slot.'
+  - id: whisper-large-v3-turbo
+    description: 'Whisper Large v3 Turbo: speech to text, served by Lemonade (/api/v1/audio/transcriptions, MCP lemonade_transcribe_audio)'
+    type: stt
+    family: Whisper
+    install: false
+    pull: Whisper-Large-v3-Turbo
+    size_gb: 2
+    ram_gib: 3
+    notes: 'Lemonade registry model (recipe whispercpp), downloaded and run by Lemonade itself. Loaded on demand when called; it does not use a chat slot.'

@@ -1,0 +1,22 @@
+# Answer key for reasoning-ledger.md (20 planted errors)
+
+- E0072: unknown-part
+- E0109: unknown-order
+- E0144: unknown-part
+- E0180: date
+- E0216: date
+- E0252: unknown-order
+- E0288: unknown-part
+- E0324: duplicate-order
+- E0360: unknown-order
+- E0396: date
+- E0432: unknown-part
+- E0468: arithmetic
+- E0504: duplicate-order
+- E0540: duplicate-order
+- E0576: arithmetic
+- E0612: unknown-order
+- E0648: duplicate-order
+- E0684: arithmetic
+- E0720: date
+- E0756: arithmetic

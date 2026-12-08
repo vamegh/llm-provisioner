@@ -1,0 +1,3 @@
+# The version of the next release. A merge into main tags this version and publishes the release, so raise it in
+# every pull request: the checks fail while a tag with this version already exists.
+version: v0.1.0

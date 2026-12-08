@@ -1,0 +1,6 @@
+package task
+
+// Allow decides for each request time whether a sliding-window rate limiter lets it through.
+func Allow(times []int, limit, window int) []bool {
+	return nil
+}

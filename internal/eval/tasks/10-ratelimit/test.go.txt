@@ -1,0 +1,35 @@
+package task
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestAllow(t *testing.T) {
+	cases := []struct {
+		name          string
+		times         []int
+		limit, window int
+		want          string
+	}{
+		{"under_limit", []int{1, 2, 3}, 5, 10, "[true true true]"},
+		{"over_limit", []int{1, 2, 3, 4}, 2, 10, "[true true false false]"},
+		{"window_moves", []int{0, 1, 10, 11}, 2, 10, "[true true true true]"},
+		{"edge_excluded", []int{0, 10}, 1, 10, "[true true]"},
+		{"edge_inside", []int{0, 9}, 1, 10, "[true false]"},
+		{"rejected_do_not_count", []int{0, 5, 9, 11}, 1, 10, "[true false false true]"},
+		{"same_second", []int{3, 3, 3}, 2, 1, "[true true false]"},
+		{"burst_then_wait", []int{0, 0, 0, 5, 6}, 2, 5, "[true true false true true]"},
+		{"limit_zero", []int{1, 2}, 0, 10, "[false false]"},
+		{"window_zero", []int{1, 1, 1}, 1, 0, "[true true true]"},
+		{"empty", nil, 3, 10, "[]"},
+		{"long", []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 3, 4, "[true true true false true true true false true true]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := fmt.Sprint(Allow(c.times, c.limit, c.window)); got != c.want {
+				t.Fatalf("Allow(%v, %d, %d) = %s; want %s", c.times, c.limit, c.window, got, c.want)
+			}
+		})
+	}
+}

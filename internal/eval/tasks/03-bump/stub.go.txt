@@ -1,0 +1,6 @@
+package task
+
+// Bump returns the next version for the given part.
+func Bump(version, part string) (string, error) {
+	return "", nil
+}

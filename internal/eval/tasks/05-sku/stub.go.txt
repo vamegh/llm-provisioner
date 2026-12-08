@@ -1,0 +1,6 @@
+package task
+
+// ValidSKU reports whether s is a well-formed stock number with the right check letter.
+func ValidSKU(s string) bool {
+	return false
+}

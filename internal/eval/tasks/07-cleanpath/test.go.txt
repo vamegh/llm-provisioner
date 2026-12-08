@@ -1,0 +1,30 @@
+package task
+
+import "testing"
+
+func TestClean(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"example1", "a//b/./c/", "a/b/c/"},
+		{"example2", "/x/../../y", "/y"},
+		{"example3", "a/../../b", "../b"},
+		{"example4", "./", "."},
+		{"root", "/", "/"},
+		{"root_dots", "/../..", "/"},
+		{"empty", "", "."},
+		{"dot", ".", "."},
+		{"keep_up", "../../c", "../../c"},
+		{"up_trailing", "../", "../"},
+		{"collapse_to_dot", "a/b/../..", "."},
+		{"collapse_to_dot_slash", "a/../", "."},
+		{"many_slashes", "///usr//local///bin//", "/usr/local/bin/"},
+		{"inner_up", "/a/b/../c/./d", "/a/c/d"},
+		{"dots_in_names", "a/.b/..c/...", "a/.b/..c/..."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := Clean(c.in); got != c.want {
+				t.Fatalf("Clean(%q) = %q; want %q", c.in, got, c.want)
+			}
+		})
+	}
+}

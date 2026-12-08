@@ -1,0 +1,41 @@
+package task
+
+import "testing"
+
+func TestBump(t *testing.T) {
+	ok := []struct{ name, v, part, want string }{
+		{"major", "1.2.3", "major", "2.0.0"},
+		{"minor", "1.2.3", "minor", "1.3.0"},
+		{"patch", "1.2.3", "patch", "1.2.4"},
+		{"rc_from_release", "1.2.3", "rc", "1.2.4-rc.0"},
+		{"rc_next", "1.2.3-rc.4", "rc", "1.2.3-rc.5"},
+		{"patch_releases_rc", "1.2.3-rc.4", "patch", "1.2.3"},
+		{"minor_releases_rc", "1.2.0-rc.1", "minor", "1.2.0"},
+		{"minor_of_patch_rc", "1.2.3-rc.1", "minor", "1.3.0"},
+		{"major_releases_rc", "3.0.0-rc.0", "major", "3.0.0"},
+		{"major_of_minor_rc", "1.4.0-rc.2", "major", "2.0.0"},
+		{"zeros", "0.0.0", "patch", "0.0.1"},
+		{"big", "10.20.30", "minor", "10.21.0"},
+	}
+	for _, c := range ok {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := Bump(c.v, c.part)
+			if err != nil || got != c.want {
+				t.Fatalf("Bump(%q, %q) = %q, %v; want %q", c.v, c.part, got, err, c.want)
+			}
+		})
+	}
+	bad := []struct{ name, v, part string }{
+		{"empty", "", "patch"}, {"two_parts", "1.2", "patch"}, {"letters", "1.x.3", "patch"}, {"leading_zero", "01.2.3", "patch"},
+		{"negative", "1.-2.3", "patch"}, {"beta", "1.2.3-beta.1", "patch"}, {"rc_no_number", "1.2.3-rc", "rc"},
+		{"unknown_part", "1.2.3", "build"},
+	}
+	for _, c := range bad {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := Bump(c.v, c.part)
+			if err == nil || got != "" {
+				t.Fatalf("Bump(%q, %q) = %q, %v; want an error", c.v, c.part, got, err)
+			}
+		})
+	}
+}

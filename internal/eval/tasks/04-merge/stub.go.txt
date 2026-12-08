@@ -1,0 +1,6 @@
+package task
+
+// Merge merges overlapping and touching intervals.
+func Merge(in [][2]int) [][2]int {
+	return nil
+}

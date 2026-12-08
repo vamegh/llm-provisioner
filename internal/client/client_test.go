@@ -1,0 +1,68 @@
+package client
+
+import "testing"
+
+func TestAPIBase(t *testing.T) {
+	for in, want := range map[string]string{
+		"http://192.168.1.50:13305":  "http://192.168.1.50:13305/api/v1",
+		"http://192.168.1.50:13305/": "http://192.168.1.50:13305/api/v1",
+		"http://h:13305/api/v1":    "http://h:13305/api/v1",
+		" http://h:13305/api/v1/ ": "http://h:13305/api/v1",
+	} {
+		if got := apiBase(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestToModels(t *testing.T) {
+	var l []apiModel
+	l = append(l, apiModel{ID: "user.B-ABLITERATED", Downloaded: true, ContextLength: 262144})
+	l = append(l, apiModel{ID: "user.A", Downloaded: true, Labels: []string{"vision"}})
+	l[1].RecipeOptions.CtxSize = 65536
+	l = append(l, apiModel{ID: "C", Downloaded: false})
+	m := toModels(l)
+	if len(m) != 2 || m[0].ID != "user.A" || m[0].Context != 65536 || m[0].Output != 16384 || !m[0].Vision || m[0].Name != "A" {
+		t.Fatalf("%+v", m)
+	}
+	if !m[1].Uncensored || m[1].Context != 262144 || m[1].Output != 32768 {
+		t.Fatalf("%+v", m[1])
+	}
+}
+
+// Revision 3: the helper gets the subagent and the title / summary agents, routers accept images, speech models
+// are left out, and Lemonade's MCP server is added with the key header.
+func TestHelperRouterMCP(t *testing.T) {
+	l := []apiModel{
+		{ID: "user.Main", Downloaded: true, Recipe: "llamacpp"},
+		{ID: "user.Main-Vision", Recipe: "collection.router"},
+		{ID: "user.Qwen3.5-4B-MTP-Helper", Downloaded: true, Recipe: "llamacpp", Labels: []string{"vision"}},
+		{ID: "kokoro-v1", Downloaded: true, Recipe: "kokoro"},
+	}
+	m := toModels(l)
+	if len(m) != 3 {
+		t.Fatalf("want 3 chat models, got %+v", m)
+	}
+	for _, x := range m {
+		if x.ID == "user.Main-Vision" && (!x.Router || !x.Vision) {
+			t.Errorf("router: %+v", x)
+		}
+		if x.ID == "user.Main" && x.Vision {
+			t.Errorf("main has no vision: %+v", x)
+		}
+	}
+	if helperID(m) != "user.Qwen3.5-4B-MTP-Helper" {
+		t.Fatalf("helper: %q", helperID(m))
+	}
+	a := agents(m)
+	if a["helper"].(map[string]any)["mode"] != "subagent" || a["title"].(map[string]any)["model"] != "lemonade/user.Qwen3.5-4B-MTP-Helper" {
+		t.Fatalf("agents: %+v", a)
+	}
+	if agents(m[:1]) != nil {
+		t.Fatal("agents without a helper")
+	}
+	s := mcpServer("http://h:13305/api/v1", "K")
+	if s["url"] != "http://h:13305/mcp" || s["oauth"] != false || s["headers"].(map[string]any)["Authorization"] != "Bearer K" {
+		t.Fatalf("mcp: %+v", s)
+	}
+}
