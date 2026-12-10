@@ -89,23 +89,26 @@ type Model struct {
 	SizeGB       int               `json:"size_gb,omitempty" yaml:"size_gb,omitempty"` // download size
 	RAMGiB       int               `json:"ram_gib,omitempty" yaml:"ram_gib,omitempty"` // memory the model needs (GPU memory limit check)
 	NeedsDGPU    bool              `json:"needs_dgpu,omitempty" yaml:"needs_dgpu,omitempty"`
-	NativeCtx    int               `json:"native_ctx,omitempty" yaml:"native_ctx,omitempty"`           // longest context the model supports
-	TestedCtx    int               `json:"tested_ctx,omitempty" yaml:"tested_ctx,omitempty"`           // longest context that passed our real-prompt test
-	SpeedTPS     float64           `json:"speed_tps,omitempty" yaml:"speed_tps,omitempty"`             // measured generation speed, tokens/s (0 = not measured)
-	SpeedEst     bool              `json:"speed_estimate,omitempty" yaml:"speed_estimate,omitempty"`   // true = speed_tps is an estimate, not a measurement
-	KVGiBPer100k float64           `json:"kv_gib_per_100k,omitempty" yaml:"kv_gib_per_100k,omitempty"` // KV cache memory per 100,000 tokens of context (0 = unknown)
-	Rank         string            `json:"rank,omitempty" yaml:"rank,omitempty"`                       // calculated from eval (RankByEval), written for reading
-	Notes        string            `json:"notes,omitempty" yaml:"notes,omitempty"`                     // shown in the menu's help pane
-	Sampling     *Sampling         `json:"sampling,omitempty" yaml:"sampling,omitempty"`               // maker's recommended sampling, written as llama-server args
-	Options      ModelOptions      `json:"options" yaml:"options,omitempty"`                           // recommended Lemonade load options (ctx = recommended context)
-	DGPU         *ModelOptions     `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`                       // overrides when the external GPU is present
-	Abilities    []string          `json:"abilities,omitempty" yaml:"abilities,omitempty"`             // what the model does natively (vision, tts, stt, image, tools); vision is also implied by mmproj
-	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                   // the small helper model (OpenCode / dsh subagent, titles, summaries)
-	Pull         string            `json:"pull,omitempty" yaml:"pull,omitempty"`                       // Lemonade registry name: Lemonade downloads and runs it itself (speech, vLLM and NPU models)
-	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                   // for pull models served by an optional Lemonade backend: vllm (setup: vLLM) or flm (setup: NPU)
-	EvalScore    string            `json:"-" yaml:"eval_score,omitempty"`                              // old (before eval: blocks); read so older files load, removed on save
-	Eval         *EvalResult       `json:"eval,omitempty" yaml:"eval,omitempty"`                       // result of llm-provision eval; the rank is calculated from it
-	Perplexity   *PerplexityResult `json:"perplexity,omitempty" yaml:"perplexity,omitempty"`           // result of llm-provision perplexity (information, not in the rank)
+	NativeCtx    int               `json:"native_ctx,omitempty" yaml:"native_ctx,omitempty"`               // longest context the model supports
+	TestedCtx    int               `json:"tested_ctx,omitempty" yaml:"tested_ctx,omitempty"`               // longest context that passed our real-prompt test
+	SpeedTPS     float64           `json:"speed_tps,omitempty" yaml:"speed_tps,omitempty"`                 // measured generation speed, tokens/s (0 = not measured)
+	SpeedEst     bool              `json:"speed_estimate,omitempty" yaml:"speed_estimate,omitempty"`       // true = speed_tps is an estimate, not a measurement
+	KVGiBPer100k float64           `json:"kv_gib_per_100k,omitempty" yaml:"kv_gib_per_100k,omitempty"`     // KV cache memory per 100,000 tokens of context (0 = unknown)
+	Rank         string            `json:"rank,omitempty" yaml:"rank,omitempty"`                           // calculated from eval (RankByEval), written for reading
+	Notes        string            `json:"notes,omitempty" yaml:"notes,omitempty"`                         // shown in the menu's help pane
+	Sampling     *Sampling         `json:"sampling,omitempty" yaml:"sampling,omitempty"`                   // maker's recommended sampling, written as llama-server args
+	SamplingSet  *Sampling         `json:"sampling_override,omitempty" yaml:"sampling_override,omitempty"` // the user's changes (models menu, SAMPLING): a value set here replaces the maker's
+	Backend      string            `json:"backend,omitempty" yaml:"backend,omitempty"`                     // the user's backend choice (rocm | vulkan); empty = the fastest one llm-provision bench measured, else options.backend
+	Bench        *BenchResult      `json:"bench,omitempty" yaml:"bench,omitempty"`                         // result of llm-provision bench (ROCm vs Vulkan)
+	Options      ModelOptions      `json:"options" yaml:"options,omitempty"`                               // recommended Lemonade load options (ctx = recommended context)
+	DGPU         *ModelOptions     `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`                           // overrides when the external GPU is present
+	Abilities    []string          `json:"abilities,omitempty" yaml:"abilities,omitempty"`                 // what the model does natively (vision, tts, stt, image, tools); vision is also implied by mmproj
+	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                       // the small helper model (OpenCode / dsh subagent, titles, summaries)
+	Pull         string            `json:"pull,omitempty" yaml:"pull,omitempty"`                           // Lemonade registry name: Lemonade downloads and runs it itself (speech, vLLM and NPU models)
+	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                       // for pull models served by an optional Lemonade backend: vllm (setup: vLLM) or flm (setup: NPU)
+	EvalScore    string            `json:"-" yaml:"eval_score,omitempty"`                                  // old (before eval: blocks); read so older files load, removed on save
+	Eval         *EvalResult       `json:"eval,omitempty" yaml:"eval,omitempty"`                           // result of llm-provision eval; the rank is calculated from it
+	Perplexity   *PerplexityResult `json:"perplexity,omitempty" yaml:"perplexity,omitempty"`               // result of llm-provision perplexity (information, not in the rank)
 }
 
 // ModelAbilities are the abilities a catalog entry can list.
@@ -191,25 +194,127 @@ func LoadCatalog(o *Options) {
 
 // EvalResult is the result of llm-provision eval for one model, kept in the config file. Score: 25 ledger + 25 plan + 50 coding.
 type EvalResult struct {
-	Date          string  `json:"date" yaml:"date"`
-	Score         float64 `json:"score" yaml:"score"`
-	LedgerFound   int     `json:"ledger_found" yaml:"ledger_found"`
-	LedgerWrong   int     `json:"ledger_wrong" yaml:"ledger_wrong"`
-	LedgerSkipped string  `json:"ledger_skipped,omitempty" yaml:"ledger_skipped,omitempty"`
-	PlanFound     int     `json:"plan_found" yaml:"plan_found"`
-	PlanWrong     int     `json:"plan_wrong" yaml:"plan_wrong"`
-	PlanSkipped   string  `json:"plan_skipped,omitempty" yaml:"plan_skipped,omitempty"`
-	CodingFirst   int     `json:"coding_first" yaml:"coding_first"`
-	CodingFinal   int     `json:"coding_final" yaml:"coding_final"`
-	CodingTotal   int     `json:"coding_total" yaml:"coding_total"`
-	HellaSwag     float64 `json:"hellaswag,omitempty" yaml:"hellaswag,omitempty"`   // old: moved into the perplexity: block when loaded
-	WinoGrande    float64 `json:"winogrande,omitempty" yaml:"winogrande,omitempty"` // old: as HellaSwag
-	Minutes       int     `json:"minutes" yaml:"minutes"`                           // how long the whole eval of this model took
-	LedgerMin     int     `json:"ledger_min,omitempty" yaml:"ledger_min,omitempty"` // minutes per test
-	PlanMin       int     `json:"plan_min,omitempty" yaml:"plan_min,omitempty"`
-	CodingMin     int     `json:"coding_min,omitempty" yaml:"coding_min,omitempty"`
+	Date          string   `json:"date" yaml:"date"`
+	Score         float64  `json:"score" yaml:"score"`
+	LedgerFound   int      `json:"ledger_found" yaml:"ledger_found"`
+	LedgerWrong   int      `json:"ledger_wrong" yaml:"ledger_wrong"`
+	LedgerSkipped string   `json:"ledger_skipped,omitempty" yaml:"ledger_skipped,omitempty"`
+	PlanFound     int      `json:"plan_found" yaml:"plan_found"`
+	PlanWrong     int      `json:"plan_wrong" yaml:"plan_wrong"`
+	PlanSkipped   string   `json:"plan_skipped,omitempty" yaml:"plan_skipped,omitempty"`
+	PlanBonus     []string `json:"plan_bonus,omitempty" yaml:"plan_bonus,omitempty,flow"` // bonus issues found (not planted; shown, not in the score)
+	CodingFirst   int      `json:"coding_first" yaml:"coding_first"`
+	CodingFinal   int      `json:"coding_final" yaml:"coding_final"`
+	CodingTotal   int      `json:"coding_total" yaml:"coding_total"`
+	HellaSwag     float64  `json:"hellaswag,omitempty" yaml:"hellaswag,omitempty"`   // old: moved into the perplexity: block when loaded
+	WinoGrande    float64  `json:"winogrande,omitempty" yaml:"winogrande,omitempty"` // old: as HellaSwag
+	Minutes       int      `json:"minutes" yaml:"minutes"`                           // how long the whole eval of this model took
+	LedgerMin     int      `json:"ledger_min,omitempty" yaml:"ledger_min,omitempty"` // minutes per test
+	PlanMin       int      `json:"plan_min,omitempty" yaml:"plan_min,omitempty"`
+	CodingMin     int      `json:"coding_min,omitempty" yaml:"coding_min,omitempty"`
 	// Incomplete: why the result does not count (requests failed on the server side); such a result has no rank.
 	Incomplete string `json:"incomplete,omitempty" yaml:"incomplete,omitempty"`
+	// Mode "quick": the quick eval (ledger and 3 coding tasks, smaller thinking budget, 2-hour limit); "" = full.
+	Mode     string `json:"mode,omitempty" yaml:"mode,omitempty"`
+	TimedOut bool   `json:"timed_out,omitempty" yaml:"timed_out,omitempty"` // the quick eval's time limit ended it (the tests not run count 0)
+}
+
+// bonusText is ", bonus N" for the summary ("" when none was found).
+func (r EvalResult) bonusText() string {
+	if len(r.PlanBonus) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", bonus %d", len(r.PlanBonus))
+}
+
+// Quick reports whether the result comes from the quick eval.
+func (r EvalResult) Quick() bool { return r.Mode == EvalQuick }
+
+// EvalQuick is the mode value of a quick eval result.
+const EvalQuick = "quick"
+
+// BenchResult is the result of llm-provision bench: llama-bench on ROCm and on Vulkan (prompt and generation
+// speed, tokens/s). Fastest is the backend that needs the least time for BenchPrompt prompt tokens plus BenchAnswer
+// generated tokens.
+type BenchResult struct {
+	Date     string  `json:"date" yaml:"date"`
+	Device   string  `json:"device,omitempty" yaml:"device,omitempty"` // the Vulkan device(s) used (the ROCm one has the same number)
+	ROCmPP   float64 `json:"rocm_pp,omitempty" yaml:"rocm_pp,omitempty"`
+	ROCmTG   float64 `json:"rocm_tg,omitempty" yaml:"rocm_tg,omitempty"`
+	VulkanPP float64 `json:"vulkan_pp,omitempty" yaml:"vulkan_pp,omitempty"`
+	VulkanTG float64 `json:"vulkan_tg,omitempty" yaml:"vulkan_tg,omitempty"`
+	Fastest  string  `json:"fastest,omitempty" yaml:"fastest,omitempty"` // rocm | vulkan
+	Minutes  int     `json:"minutes" yaml:"minutes"`
+	Notes    string  `json:"notes,omitempty" yaml:"notes,omitempty"` // why a backend has no result
+}
+
+// The work the benchmark compares the backends on: a typical agent turn.
+const (
+	BenchPrompt = 4096
+	BenchAnswer = 512
+)
+
+// Seconds is the time a backend needs for BenchPrompt prompt tokens plus BenchAnswer generated ones (0 = not measured).
+func (b BenchResult) Seconds(backend string) float64 {
+	pp, tg := b.VulkanPP, b.VulkanTG
+	if backend == "rocm" {
+		pp, tg = b.ROCmPP, b.ROCmTG
+	}
+	if pp <= 0 || tg <= 0 {
+		return 0
+	}
+	return BenchPrompt/pp + BenchAnswer/tg
+}
+
+// PickFastest is the backend with the lower Seconds ("" = neither measured).
+func (b BenchResult) PickFastest() string {
+	r, v := b.Seconds("rocm"), b.Seconds("vulkan")
+	switch {
+	case r > 0 && (v == 0 || r < v):
+		return "rocm"
+	case v > 0:
+		return "vulkan"
+	}
+	return ""
+}
+
+// TG is the generation speed measured on a backend (0 = not measured).
+func (b BenchResult) TG(backend string) float64 {
+	if backend == "rocm" {
+		return b.ROCmTG
+	}
+	return b.VulkanTG
+}
+
+// SamplingInUse is the maker's sampling with the user's changes (sampling_override) on top.
+func (m Model) SamplingInUse() *Sampling {
+	if m.SamplingSet == nil {
+		return m.Sampling
+	}
+	var s Sampling
+	if m.Sampling != nil {
+		s = *m.Sampling
+	}
+	o := m.SamplingSet
+	if o.Temp != nil {
+		s.Temp = o.Temp
+	}
+	if o.TopP != nil {
+		s.TopP = o.TopP
+	}
+	if o.TopK != nil {
+		s.TopK = o.TopK
+	}
+	if o.MinP != nil {
+		s.MinP = o.MinP
+	}
+	if o.RepeatPenalty != nil {
+		s.RepeatPenalty = o.RepeatPenalty
+	}
+	if o.PresencePen != nil {
+		s.PresencePen = o.PresencePen
+	}
+	return &s
 }
 
 // PerplexityResult is the result of llm-provision perplexity: llama.cpp's llama-perplexity tool, HellaSwag and
@@ -254,12 +359,23 @@ func movePerplexity(m *Model) {
 // The sizes of the eval tests (the eval package checks them against its keys).
 const (
 	EvalLedgerErrors = 20
-	EvalPlanIssues   = 40
+	EvalPlanIssues   = 34 // planted issues: the plan score counts these
+	EvalPlanBonus    = 14 // bonus issues: real faults models found that were not planted (shown, not scored)
 )
 
-// Points are the parts of the score: 25 ledger (found minus wrong), 25 plan (found minus half the wrong lines),
+// Points are the parts of the score: 25 ledger (found minus wrong), 25 plan (planted issues found minus half the
+// wrong lines; bonus issues give no points),
 // 50 coding (cases passed). A skipped test gives 0.
 func (r EvalResult) Points() (ledger, plan, coding float64) {
+	if r.Quick() { // quick eval: no plan test, the ledger counts 50
+		if r.LedgerSkipped == "" {
+			ledger = 50 * float64(max(r.LedgerFound-r.LedgerWrong, 0)) / EvalLedgerErrors
+		}
+		if r.CodingTotal > 0 {
+			coding = 50 * float64(r.CodingFinal) / float64(r.CodingTotal)
+		}
+		return
+	}
 	if r.LedgerSkipped == "" {
 		ledger = 25 * float64(max(r.LedgerFound-r.LedgerWrong, 0)) / EvalLedgerErrors
 	}
@@ -281,7 +397,14 @@ func (r EvalResult) Summary() string {
 		return fmt.Sprintf("%d/%d found, %d wrong", found, of, wrong)
 	}
 	s := fmt.Sprintf("score %.1f: ledger %s; plan %s; coding %d/%d (first try %d)", r.Score, part(r.LedgerFound, EvalLedgerErrors, r.LedgerWrong, r.LedgerSkipped),
-		part(r.PlanFound, EvalPlanIssues, r.PlanWrong, r.PlanSkipped), r.CodingFinal, r.CodingTotal, r.CodingFirst)
+		part(r.PlanFound, EvalPlanIssues, r.PlanWrong, r.PlanSkipped)+r.bonusText(), r.CodingFinal, r.CodingTotal, r.CodingFirst)
+	if r.Quick() {
+		s = fmt.Sprintf("quick eval, score %.1f: ledger %s; coding %d/%d (first try %d)", r.Score, part(r.LedgerFound, EvalLedgerErrors, r.LedgerWrong, r.LedgerSkipped),
+			r.CodingFinal, r.CodingTotal, r.CodingFirst)
+		if r.TimedOut {
+			s += "; stopped by the time limit"
+		}
+	}
 	s += fmt.Sprintf(" (%s, %d min)", r.Date, r.Minutes)
 	if r.Incomplete != "" {
 		s = "INCOMPLETE, not ranked (" + r.Incomplete + "): " + s

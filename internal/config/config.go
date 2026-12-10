@@ -68,7 +68,9 @@ type Options struct {
 	APIKey        string // auto | none | KEY (never saved in the config)
 	Help          bool
 	Positional    []string
-	Apply, Update bool // --apply / --update: run without the TUI
+	Apply, Update bool   // --apply / --update: run without the TUI
+	Quick         bool   // eval --quick
+	Tests         string // perplexity --test=hellaswag|winogrande|both ("" = both)
 	// Catalog is the model list in use: the config file's model_catalog merged with the built-in list.
 	Catalog []Model
 }
@@ -177,7 +179,7 @@ func decodeStrict(b []byte, v any) error {
 // Save writes the settings of this run into the config file itself. Only the values of keys that changed are
 // replaced; comments, key order and untouched values stay as they are. A missing file is created from the
 // built-in template. The old file is kept as <file>.bak-llmprov-<timestamp> (sys.WriteFile).
-func Save(o *Options) { save(o, "", nil, nil) }
+func Save(o *Options) { save(o, "", nil, nil, nil) }
 
 // SaveEval writes the eval result of one model into the config file. It reads the file again first, so a menu or
 // another run that saved in between keeps its changes; o gets the new result too.
@@ -185,7 +187,7 @@ func SaveEval(o *Options, id string, r EvalResult) {
 	f := Defaults()
 	f.ConfigFile, f.DryRun = o.ConfigFile, o.DryRun
 	Load(f, f.ConfigFile)
-	save(f, id, &r, nil)
+	save(f, id, &r, nil, nil)
 	for i := range o.ModelCatalog {
 		if o.ModelCatalog[i].ID == id {
 			o.ModelCatalog[i].Eval = &r
@@ -199,13 +201,44 @@ func SavePerplexity(o *Options, id string, p PerplexityResult) {
 	f := Defaults()
 	f.ConfigFile, f.DryRun = o.ConfigFile, o.DryRun
 	Load(f, f.ConfigFile)
-	save(f, id, nil, &p)
+	save(f, id, nil, &p, nil)
 	for i := range o.ModelCatalog {
 		if o.ModelCatalog[i].ID == id {
 			o.ModelCatalog[i].Perplexity = &p
 		}
 	}
 	LoadCatalog(o)
+}
+
+// SaveBench writes the llm-provision bench result of one model into the config file (like SaveEval).
+func SaveBench(o *Options, id string, b BenchResult) {
+	f := Defaults()
+	f.ConfigFile, f.DryRun = o.ConfigFile, o.DryRun
+	Load(f, f.ConfigFile)
+	save(f, id, nil, nil, &b)
+	for i := range o.ModelCatalog {
+		if o.ModelCatalog[i].ID == id {
+			o.ModelCatalog[i].Bench = &b
+		}
+	}
+	LoadCatalog(o)
+}
+
+// BenchResults reads the bench results from a config file (model id -> result).
+func BenchResults(path string) map[string]*BenchResult {
+	out := map[string]*BenchResult{}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var s Settings
+	_ = yaml.Unmarshal(b, &s)
+	for i := range s.ModelCatalog {
+		if s.ModelCatalog[i].Bench != nil {
+			out[s.ModelCatalog[i].ID] = s.ModelCatalog[i].Bench
+		}
+	}
+	return out
 }
 
 // EvalResults reads the eval results from a config file (model id -> result; missing file: none).
@@ -244,9 +277,9 @@ func PerplexityResults(path string) map[string]*PerplexityResult {
 	return out
 }
 
-// save writes o. The eval and perplexity results are always the ones in the file (a background run may have written
+// save writes o. The eval, perplexity and bench results are always the ones in the file (a background run may have written
 // new ones while a menu was open), except the one result being saved (id with r or p).
-func save(o *Options, id string, r *EvalResult, p *PerplexityResult) {
+func save(o *Options, id string, r *EvalResult, p *PerplexityResult, br *BenchResult) {
 	cur, err := os.ReadFile(o.ConfigFile)
 	if err != nil {
 		cur = templateYAML
@@ -255,10 +288,15 @@ func save(o *Options, id string, r *EvalResult, p *PerplexityResult) {
 	_ = yaml.Unmarshal(cur, &disk)
 	evals := map[string]*EvalResult{}
 	ppl := map[string]*PerplexityResult{}
+	bench := map[string]*BenchResult{}
 	for i := range disk.ModelCatalog {
 		movePerplexity(&disk.ModelCatalog[i])
 		evals[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Eval
 		ppl[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Perplexity
+		bench[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Bench
+	}
+	if id != "" && br != nil {
+		bench[id] = br
 	}
 	if id != "" && r != nil {
 		evals[id] = r
@@ -269,6 +307,7 @@ func save(o *Options, id string, r *EvalResult, p *PerplexityResult) {
 	for i := range o.ModelCatalog {
 		o.ModelCatalog[i].Eval = evals[o.ModelCatalog[i].ID]
 		o.ModelCatalog[i].Perplexity = ppl[o.ModelCatalog[i].ID]
+		o.ModelCatalog[i].Bench = bench[o.ModelCatalog[i].ID]
 	}
 	LoadCatalog(o)
 	out, err := merged(cur, o.Settings)
@@ -567,6 +606,13 @@ func ParseFlags(o *Options, args []string) {
 			o.Apply = true
 		case a == "--update":
 			o.Update = true
+		case a == "--quick":
+			o.Quick = true
+		case strings.HasPrefix(a, "--test="):
+			o.Tests = strings.TrimPrefix(a, "--test=")
+			if o.Tests != "hellaswag" && o.Tests != "winogrande" && o.Tests != "both" {
+				sys.Die("--test is hellaswag, winogrande or both")
+			}
 		case a == "--config":
 			if i+1 >= len(args) {
 				sys.Die("--config needs a file name")

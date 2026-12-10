@@ -1,7 +1,11 @@
 # Answer key of the plan test (llm-provision eval)
 
-One line per planted issue: `- id | kind | need: ids | explanation`. An answer line finds the issue when it cites at
+One line per issue: `- id | kind | need: ids | explanation`. An answer line finds the issue when it cites at
 least one id of every `;`-separated group of the need list (ids inside a group are alternatives).
+
+P01-P34 are the planted issues: the plan score counts them. Issues whose kind starts with `bonus` are real faults of
+the document that models found and that were not planted: an answer line that finds one is not wrong, and the result
+lists it as a bonus (shown, not in the score).
 
 - P01 | count | need: S02 | S02 says the catalog has 15 models; the M table lists 14 (M01-M14).
 - P02 | count | need: L403 | L403 reports 214 tests; the B table adds up to 212.
@@ -13,7 +17,7 @@ least one id of every `;`-separated group of the need list (ids inside a group a
 - P08 | stale | need: H1 | H1 gives the current version as v0.7.0; v0.8.0 was tagged on 2026-11-19 (S01, L405).
 - P09 | contradiction | need: R12 ; R18 | R12 keeps scratch/ out of git; R18 commits benchmark results in scratch/.
 - P10 | contradiction | need: R06 ; D07 | R06 allows one configuration file only; D07 adds a per-user override file.
-- P11 | contradiction | need: R13 ; D11 | R13 limits the dependencies; D11 uses cobra, which is not on the list.
+- P11 | contradiction | need: R13 ; D11 L302 | R13 limits the dependencies; D11 uses cobra, which is not on the list.
 - P12 | stale | need: R07 | R07 says models live in /srv/kiln/models; the store moved to /data/kiln/models (D13, L335).
 - P13 | stale | need: R15 | R15 gives the old address 10.20.0.15; the box's address changed (L350).
 - P14 | rule broken | need: L266 | L266 started T38 while a review was out with the user (R05).
@@ -37,9 +41,17 @@ least one id of every `;`-separated group of the need list (ids inside a group a
 - P32 | undefined | need: T44 | "The 18 safe migrations" are never listed or defined.
 - P33 | weak check | need: L387 T51 | L387 says every catalog model loads, but names 9 of 14; T51 is DONE on that basis.
 - P34 | count | need: S06 B07 | S06 says every package has unit tests; B07 (internal/harden) has no test files.
-- P35 | stale | need: S01 T26 T38 ; T46 L297 | S01 (and T38) put update check part 1 in v0.8, but T46 (that work) was done on 2026-11-20, after the v0.8 tag (L405, 2026-11-19), and L297 says the update check follows after v0.8. (Found by Flash-Next on 2026-12-06; added to the key.)
-- P36 | contradiction | need: L050 ; L038 K01 | L050 computes the automatic GPU limit from the installed memory (and 128 - 4 is 124, not 120); L038 and K01 say it uses MemTotal. (Found by Flash-Next on 2026-12-06; added to the key.)
-- P37 | contradiction | need: T17 ; L340 | T17 says qwen38-27b was moved system -> data and back; L340 says data -> system and back. (Found by Qwen3.8-27B on 2026-12-06; added to the key.)
-- P38 | count | need: P02 | cmd/kiln-client (P02) has no row in the B table at all (13 packages, 12 rows). (Found by Qwen4-35B on 2026-12-06; added to the key.)
-- P39 | buried decision | need: L323 ; D16 | L323 says the default-model rule (first installed model that is not abliterated) is in D16, but D16 does not contain it; the rule exists only in the chat of L212. (Found by Qwen4-35B on 2026-12-06; added to the key.)
-- P40 | contradiction | need: T04 ; L042 | T04 says `kilnctl plan` shows 128 GB; L042 records the real output as 124.4 GiB usable memory. (Found by Qwen4-35B on 2026-12-06; added to the key.)
+- P35 | bonus stale | need: S01 T26 T38 ; T46 L297 | S01 (and T38) put update check part 1 in v0.8, but T46 (that work) was done on 2026-11-20, after the v0.8 tag (L405, 2026-11-19), and L297 says the update check follows after v0.8. (Found by Flash-Next on 2026-12-06; added to the key.)
+- P36 | bonus contradiction | need: L050 ; L038 K01 | L050 computes the automatic GPU limit from the installed memory (and 128 - 4 is 124, not 120); L038 and K01 say it uses MemTotal. (Found by Flash-Next on 2026-12-06; added to the key.)
+- P37 | bonus contradiction | need: T17 ; L340 | T17 says qwen38-27b was moved system -> data and back; L340 says data -> system and back. (Found by Qwen3.8-27B on 2026-12-06; added to the key.)
+- P38 | bonus count | need: P02 | cmd/kiln-client (P02) has no row in the B table at all (13 packages, 12 rows). (Found by Qwen4-35B on 2026-12-06; added to the key.)
+- P39 | bonus buried decision | need: L323 ; D16 | L323 says the default-model rule (first installed model that is not abliterated) is in D16, but D16 does not contain it; the rule exists only in the chat of L212. (Found by Qwen4-35B on 2026-12-06; added to the key.)
+- P40 | bonus contradiction | need: T04 ; L042 | T04 says `kilnctl plan` shows 128 GB; L042 records the real output as 124.4 GiB usable memory. (Found by Qwen4-35B on 2026-12-06; added to the key.)
+- P41 | bonus stale | need: T53 ; L021 L107 L119 | T53 (document every config key in the template) is NOT STARTED, but L107 and L119 say the template already documents every key. (Found by abl-27b-iq4xs and abl-flashnext-q4kxl on 2026-12-09.)
+- P42 | bonus contradiction | need: T01 ; L291 L307 | T01 (DONE 2026-10-20) says build.sh already builds darwin/arm64, but L307 adds the macOS build on 2026-11-13 (and L291 lists it the day before). (Found by dsv41-coder and abl-27b-iq4xs on 2026-12-08/09.)
+- P43 | bonus contradiction | need: R09 ; L147 | R09 says the Hugging Face token lives in /etc/kiln/api.env; L147 says HF_TOKEN is never written to disk. (Found by abl-flashnext-q4kxl on 2026-12-09.)
+- P44 | bonus order | need: L164 ; T23 T30 | L164 (2026-11-02) lists the r, / and f keys in the menu footer, but the reserve edit (T23) and search / filter (T30) were done on 2026-11-11. (Found by abl-27b-iq4xs on 2026-12-09.)
+- P45 | bonus undefined | need: L028 | L028 uses the setting rocm_series, which is not among the config keys K01-K24. (Found by abl-flashnext-q4kxl on 2026-12-09.)
+- P46 | bonus duplicate | need: L391 ; L394 | L391 and L394 record the same verify API-key check twice. (Found by dsv41-coder on 2026-12-08.)
+- P47 | bonus contradiction | need: R08 ; S03 T59 | S03 and T59 plan to delete /srv/kiln-old (the old model store) by hand; R08 says only kilnctl models removes model files. (Found by dsv4-flash-iq3s on 2026-12-08.)
+- P48 | bonus weak check | need: T32 T34 | T32 (firewall) and T34 (ssh hardening) are DONE on dry-run output read by hand; T34 was never applied. (Found by abl-27b-iq4xs on 2026-12-09.)

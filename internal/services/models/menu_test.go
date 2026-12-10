@@ -171,7 +171,7 @@ func TestMenuFieldsAndHelp(t *testing.T) {
 	m := testMenu(t, false)
 	m.goTo(t, "glm53-flash")
 	want := map[colID]string{colInst: "Install:", colModel: "Family:", colDisk: "Disk:", colSize: "Size:", colRAM: "KV cache",
-		colSpeed: "llama-bench", colCtx: "iGPU maximum", colRank: "llm-provision eval"}
+		colSpeed: "llama-bench", colCtx: "iGPU maximum", colSamp: "SAMPLING", colRank: "llm-provision eval", colPPL: "llama-perplexity"}
 	for c := colInst; c < nCols; c++ {
 		if m.col != c {
 			t.Fatalf("column %d, want %d", m.col, c)
@@ -194,7 +194,7 @@ func TestMenuFieldsAndHelp(t *testing.T) {
 		t.Fatalf("tab around: focus %d col %d", m.focus, m.col)
 	}
 	// Enter on an information-only field explains instead of changing anything
-	m.col = colSpeed
+	m.col = colSize
 	m.Update(key("enter"))
 	if !strings.Contains(m.msg, "information only") {
 		t.Errorf("msg %q", m.msg)

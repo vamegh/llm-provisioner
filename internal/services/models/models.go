@@ -39,6 +39,9 @@ func modelOpts(e *env.Env, m config.Model) config.ModelOptions {
 			o.Args = m.DGPU.Args
 		}
 	}
+	if b := BackendChoice(m); b != "" && !strings.Contains(o.Device, ",") {
+		o.Backend, o.Device = b, deviceFor(o.Device, b)
+	}
 	if o.Backend == "" {
 		o.Backend = "vulkan"
 	}
@@ -70,6 +73,31 @@ func modelOpts(e *env.Env, m config.Model) config.ModelOptions {
 		o = helperDevice(e, o)
 	}
 	return o
+}
+
+// BackendChoice is the backend the user chose for a model, else the fastest one llm-provision bench measured
+// ("" = neither: the catalog's options.backend applies).
+func BackendChoice(m config.Model) string {
+	if m.Backend != "" {
+		return m.Backend
+	}
+	if m.Bench != nil {
+		return m.Bench.Fastest
+	}
+	return ""
+}
+
+// deviceFor is the same GPU number under another backend: Vulkan1 -> ROCm1 (the boot-time GPU order makes the
+// numbers match). Empty stays empty (the backend's first GPU).
+func deviceFor(dev, backend string) string {
+	if dev == "" {
+		return ""
+	}
+	n := strings.TrimLeft(dev, "ROCmVulkan")
+	if backend == "rocm" {
+		return "ROCm" + n
+	}
+	return "Vulkan" + n
 }
 
 // Select picks the models with "install: true" that this machine can run, and checks the space on each disk
@@ -229,9 +257,7 @@ func modelsWriteOptions(e *env.Env) {
 			}
 			continue
 		}
-		o := modelOpts(e, m)
-		args := strings.TrimSpace(o.Args + " -ngl all -fit off " + m.Sampling.Args())
-		lemonade.RecipeOptionsSet(e, "user."+name(m), map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device})
+		writeLlamaOptions(e, m)
 	}
 	n, why := pairing(e, selectedModels(e))
 	sys.Info("chat models loaded at once: %d (%s)", n, why)
@@ -248,6 +274,58 @@ func modelsWriteOptions(e *env.Env) {
 			sys.OK("helper %s loaded and pinned in Lemonade", sys.StateGet("helper_pin"))
 		}
 	}
+}
+
+// writeLlamaOptions writes a llama.cpp model's Lemonade load options (context, arguments with the sampling in use,
+// backend, device) into recipe_options.json (lemond stopped).
+func writeLlamaOptions(e *env.Env, m config.Model) {
+	o := modelOpts(e, m)
+	args := strings.TrimSpace(o.Args + " -ngl all -fit off " + m.SamplingInUse().Args())
+	lemonade.RecipeOptionsSet(e, "user."+name(m), map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device})
+}
+
+// RewriteOptions writes the Lemonade load options of the given installed llama.cpp models again (after
+// llm-provision bench changed their fastest backend): lemond is stopped, the options written, lemond and the
+// helper started again.
+func RewriteOptions(e *env.Env, list []config.Model) {
+	if len(list) == 0 {
+		return
+	}
+	lemonade.Stop()
+	for _, m := range list {
+		writeLlamaOptions(e, m)
+	}
+	_ = sys.Run("systemctl", "restart", "lemond")
+	if !lemonade.WaitReady(e) {
+		sys.Warn("Lemonade slow to restart")
+	}
+	if !e.O.DryRun && sys.StateGet("helper_pin") != "" {
+		if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
+			sys.Warn("the helper could not be loaded pinned (journalctl -u %s)", HelperUnit)
+		}
+	}
+}
+
+// BenchDevices are the GPUs llm-provision bench uses for a model, in llama-bench's -dev form ("" = that backend is
+// not tried): the model's GPU number on each backend, or both GPUs on Vulkan when it does not fit the first GPU
+// alone (ROCm does not drive the external GPU here).
+func BenchDevices(e *env.Env, m config.Model) (rocm, vulkan, why string) {
+	o := modelOpts(e, m)
+	need := float64(m.RAMGiB)
+	if kvKnown(m) {
+		need = memAt(m, minCtx)
+	}
+	if need > float64(limitOne(e)-headroomGiB) {
+		if _, ok := limitBoth(e); ok {
+			return "", "Vulkan0/Vulkan1", "ROCm not tried: the model needs both GPUs, which only Vulkan drives here"
+		}
+	}
+	n := strings.TrimLeft(strings.Split(o.Device, ",")[0], "ROCmVulkan")
+	rocm, vulkan = "ROCm"+n, "Vulkan"+n
+	if !sys.IsDir("/opt/rocm") {
+		rocm, why = "", "ROCm not tried: ROCm is not installed"
+	}
+	return rocm, vulkan, why
 }
 
 // Install removes deselected models and places the selected ones. It returns false when nothing could be done

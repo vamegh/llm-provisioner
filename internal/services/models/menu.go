@@ -71,16 +71,19 @@ const (
 	colDisk
 	colSize
 	colRAM
-	colSpeed
 	colCtx
+	colSamp
+	colSpeed
 	colRank
+	colPPL
 	nCols
 )
 
+// colSpeed is the BENCH field, colRank the EVAL field.
 var (
-	colNames = [nCols]string{"INST", "MODEL", "DISK", "SIZE", "RAM", "TOK/S", "CONTEXT", "RANK"}
-	colWidth = [nCols]int{4, 26, 6, 5, 5, 5, 7, 4}
-	colRight = [nCols]bool{false, false, false, true, true, true, true, true}
+	colNames = [nCols]string{"INST", "MODEL", "DISK", "SIZE", "RAM", "CONTEXT", "SAMP", "BENCH", "EVAL", "PPL"}
+	colWidth = [nCols]int{4, 22, 6, 4, 4, 7, 4, 5, 4, 4}
+	colRight = [nCols]bool{false, false, false, true, true, true, false, true, true, true}
 )
 
 // sideMin is the terminal width from which the help panel sits beside the list.
@@ -123,6 +126,7 @@ const (
 	mdUpdate
 	mdQuit
 	mdEval
+	mdAct // the menu of a field (BENCH, SAMP, EVAL, PPL)
 )
 
 var typeOrder = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
@@ -229,7 +233,11 @@ type menu struct {
 	evalSel map[string]bool // ticked for eval
 	evalCur int
 	evalNow string // what a running eval is doing ("" = none)
-	ppl     bool   // the eval screen is the perplexity screen (p)
+	job     string // the test screen's test: eval, perplexity or bench
+	quick   bool   // eval: the quick eval
+	pplTest string // perplexity: both, hellaswag or winogrande
+	acts    []act  // the field menu (mdAct)
+	actCur  int
 	w, h    int
 	listH   int
 }
@@ -258,7 +266,7 @@ func isAbl(r config.Model) bool {
 func newMenu(e *env.Env) *menu {
 	m := &menu{e: e, rows: append([]config.Model(nil), e.O.Catalog...), orig: map[string]config.Model{},
 		raw: map[string]int{}, total: map[string]int{}, fold: map[string]bool{}, reserve: e.O.ReserveGB,
-		flt: defaultFilter(), updSel: map[int]bool{}}
+		flt: defaultFilter(), updSel: map[int]bool{}, pplTest: "both"}
 	for _, r := range m.rows {
 		m.orig[r.ID] = r
 	}
@@ -414,7 +422,7 @@ func (m *menu) sortRows(l []int) {
 	case "memory":
 		less = func(a, b config.Model) bool { return ramShown(a) < ramShown(b) }
 	case "speed":
-		less = func(a, b config.Model) bool { return a.SpeedTPS > b.SpeedTPS }
+		less = func(a, b config.Model) bool { x, _ := m.speedOf(a); y, _ := m.speedOf(b); return x > y }
 	case "name":
 		less = func(a, b config.Model) bool { return strings.ToLower(a.ID) < strings.ToLower(b.ID) }
 	}
@@ -603,8 +611,20 @@ func (m *menu) rowChange(r config.Model) change {
 		return change{"→", stMove, fmt.Sprintf("%s: %s disk → %s disk (%d GB)", r.ID, was, diskOf(r), r.SizeGB), r.SizeGB}
 	case !r.Install && was != "":
 		return change{"−", stBad, fmt.Sprintf("%s (%d GB on the %s disk)", r.ID, r.SizeGB, was), r.SizeGB}
-	case r.ContextSize != m.orig[r.ID].ContextSize:
-		return change{"*", stVal, fmt.Sprintf("%s: context %s", r.ID, short(ctxOf(r))), 0}
+	}
+	o := m.orig[r.ID]
+	var p []string
+	if r.ContextSize != o.ContextSize {
+		p = append(p, "context "+short(ctxOf(r)))
+	}
+	if r.Backend != o.Backend {
+		p = append(p, "backend "+sys.OrStr(r.Backend, "fastest measured"))
+	}
+	if sampChanged(r, o) {
+		p = append(p, "sampling "+sys.OrStr(r.SamplingInUse().Args(), "none"))
+	}
+	if len(p) > 0 {
+		return change{"*", stVal, r.ID + ": " + strings.Join(p, ", "), 0}
 	}
 	return change{}
 }
@@ -633,7 +653,7 @@ func (m *menu) pending() bool {
 	}
 	for _, r := range m.rows {
 		o := m.orig[r.ID]
-		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper {
+		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper || r.Backend != o.Backend || sampChanged(r, o) {
 			return true
 		}
 	}
@@ -827,6 +847,8 @@ func (m *menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.keyFilter(k)
 		case mdEval:
 			return m.keyEval(k)
+		case mdAct:
+			return m.keyAct(k)
 		case mdApply:
 			switch k.String() {
 			case "y", "enter":
@@ -976,8 +998,10 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.toggleDisk()
 			case colCtx:
 				m.openCtx()
+			case colSpeed, colSamp, colRank, colPPL:
+				m.openAct()
 			default:
-				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, DISK and CONTEXT"
+				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, DISK, CONTEXT, SAMP, BENCH, EVAL and PPL"
 			}
 		}
 	case " ", "x":
@@ -991,10 +1015,11 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "h":
 		m.toggleHelper()
 	case "e":
-		m.ppl = false
 		m.openEval()
 	case "p":
 		m.openPerplexity()
+	case "b":
+		m.openBench()
 	case "c":
 		m.openCtx()
 	case "a":
@@ -1079,6 +1104,9 @@ func (m *menu) keyInput(k tea.KeyMsg, msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.md == mdCtx {
 			m.md = mdNone
 		}
+		if m.md == mdAct {
+			m.openAct()
+		}
 		return m, nil
 	case tea.KeyEnter:
 		v := strings.TrimSpace(strings.ReplaceAll(m.input.Value(), "_", ""))
@@ -1122,6 +1150,11 @@ func (m *menu) keyInput(k tea.KeyMsg, msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rebuild()
 		case "famsearch":
 			m.famQ = strings.TrimSpace(m.input.Value())
+		default:
+			if key, ok := strings.CutPrefix(m.inputFor, "samp:"); ok {
+				m.setSampling(key, strings.TrimSpace(m.input.Value()))
+				m.openAct()
+			}
 		}
 		return m, nil
 	}
@@ -1328,16 +1361,6 @@ func rankStyle(r config.Model) lipgloss.Style {
 	return stDim
 }
 
-func speedText(r config.Model) string {
-	switch {
-	case r.SpeedTPS == 0:
-		return "?"
-	case r.SpeedEst:
-		return fmt.Sprintf("~%.0f", r.SpeedTPS)
-	}
-	return fmt.Sprintf("%.0f", r.SpeedTPS)
-}
-
 // ---- the screen ---------------------------------------------------------------------------------------------
 
 func (m *menu) View() string {
@@ -1356,7 +1379,7 @@ func (m *menu) View() string {
 	side := w >= sideMin
 	rw := 0
 	if side {
-		rw = min(60, max(46, inner/3))
+		rw = min(60, max(44, inner/3))
 	}
 	lw := inner
 	if side {
@@ -1478,9 +1501,14 @@ func (m *menu) leftTitle() string {
 		t = "Quit"
 	case mdEval:
 		t = "Eval (ranking test)"
-		if m.ppl {
+		switch m.job {
+		case jobPPL:
 			t = "Perplexity (llama-perplexity, information only)"
+		case jobBench:
+			t = "Bench (ROCm against Vulkan)"
 		}
+	case mdAct:
+		t = m.actTitle()
 	}
 	return stTitle.Render(t)
 }
@@ -1502,6 +1530,8 @@ func (m *menu) leftLines(w, h int) []string {
 		l = m.updateLines()
 	case mdEval:
 		l = m.evalLines()
+	case mdAct:
+		l = m.actLines()
 	case mdQuit:
 		l = []string{"", "  The changes are not applied yet.", "",
 			"  " + stKey.Render("a") + " apply them    " + stKey.Render("d") + " discard them and quit    " + stKey.Render("Esc") + " back to the list"}
@@ -1628,20 +1658,27 @@ func (m *menu) itemLine(i, w int) string {
 			t = strconv.Itoa(ramShown(r))
 			st = m.setStyle(m.fit(r))
 		case colSpeed:
-			t = speedText(r)
-			if r.SpeedTPS == 0 || r.SpeedEst {
+			t = m.benchText(r)
+			if _, est := m.speedOf(r); est {
 				st = stDim
 			}
+			if r.Backend != m.orig[r.ID].Backend {
+				st = stVal
+			}
+		case colSamp:
+			t = sampText(r)
+			if t == "own" {
+				st = stVal
+			}
+		case colPPL:
+			t = pplText(r)
 		case colCtx:
 			t = ctxStr(ctxOf(r))
 			if r.ContextSize != 0 {
 				st = stVal
 			}
 		case colRank:
-			t = r.Rank
-			if t == "" {
-				t = "-"
-			}
+			t = evalText(r)
 			st = rankStyle(r)
 		}
 		t = cell(t, colWidth[c], colRight[c])
@@ -1775,7 +1812,7 @@ func (m *menu) applyLines() []string {
 	sec("Download", stOK, add)
 	sec("Move", stMove, move)
 	sec("Delete (files and Lemonade entry)", stBad, del)
-	sec("Context size", stVal, ctx)
+	sec("Settings (context, backend, sampling)", stVal, ctx)
 	if m.reserve != m.e.O.ReserveGB {
 		l = append(l, "  "+stVal.Render(fmt.Sprintf("Reserve: %d GB → %d GB", m.e.O.ReserveGB, m.reserve)))
 	}
@@ -1855,7 +1892,7 @@ func (m *menu) footer() []string {
 		p = append(p, stBad.Render(fmt.Sprintf("−%d delete %d GB", len(del), sum(del))))
 	}
 	if len(ctx) > 0 {
-		p = append(p, stVal.Render(fmt.Sprintf("*%d context", len(ctx))))
+		p = append(p, stVal.Render(fmt.Sprintf("*%d settings", len(ctx))))
 	}
 	if m.reserve != m.e.O.ReserveGB {
 		p = append(p, stVal.Render("reserve changed"))
@@ -1883,7 +1920,7 @@ func (m *menu) footer() []string {
 	}
 	k := func(key, t string) string { return stKey.Render(key) + " " + stDim.Render(t) }
 	f3 := strings.Join([]string{k("space", "install"), k("d", "disk"), k("c", "context"), k("h", "helper"), k("r", "reserve"), k("a", "apply"),
-		k("u", "update"), k("e", "eval"), k("p", "perplexity"), k("/", "search"), k("f", "filter"), k("s", "sort"), k("z", "fold"), k("q", "quit"), k("↑↓←→ Tab Enter", "move / change")}, stDim.Render(" · "))
+		k("u", "update"), k("e", "eval"), k("p", "perplexity"), k("b", "bench"), k("/", "search"), k("f", "filter"), k("s", "sort"), k("z", "fold"), k("q", "quit"), k("↑↓←→ Tab Enter", "move / change")}, stDim.Render(" · "))
 	return []string{f1, f2, f3}
 }
 
@@ -1926,10 +1963,17 @@ func (m *menu) help() (string, string) {
 	case mdQuit:
 		return "Help: QUIT", "Apply runs the pending changes. Discard leaves the menu and the config file as they were."
 	case mdEval:
-		if m.ppl {
+		switch m.job {
+		case jobPPL:
 			return "Help: PERPLEXITY", m.helpEval()
+		case jobBench:
+			return "Help: BENCH", m.helpEval()
 		}
 		return "Help: EVAL", m.helpEval()
+	case mdAct:
+		if r, ok := m.curModel(); ok {
+			return "Help: " + colNames[m.col], m.colHelp(*r)
+		}
 	case mdSearch:
 		return "Help: SEARCH", "The list shows the models whose name, description or family contains the text. Folding is off while searching: every family with a match is open. Enter keeps the search, Esc clears it."
 	}
@@ -1953,10 +1997,13 @@ func (m *menu) help() (string, string) {
 	case itFamily:
 		return "Help: FAMILY " + it.fam, m.helpFamily(it)
 	}
-	r := m.rows[it.row]
-	t := map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colDisk: m.helpDisk, colSize: m.helpSize,
-		colRAM: m.helpRAM, colSpeed: m.helpSpeed, colCtx: m.helpCtx, colRank: m.helpRank}[m.col](r)
-	return "Help: " + colNames[m.col], t
+	return "Help: " + colNames[m.col], m.colHelp(m.rows[it.row])
+}
+
+// colHelp is the help of the focused field of a model.
+func (m *menu) colHelp(r config.Model) string {
+	return map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colDisk: m.helpDisk, colSize: m.helpSize,
+		colRAM: m.helpRAM, colSpeed: m.helpBench, colCtx: m.helpCtx, colSamp: m.helpSamp, colRank: m.helpRank, colPPL: m.helpPPL}[m.col](r)
 }
 
 func hdr(s string) string { return stHead.Render(s) }
@@ -2024,9 +2071,9 @@ func (m *menu) helpModel(r config.Model) string {
 	if isAbl(r) {
 		b.WriteString(stAbl.Render("Abliterated: the safety refusals were removed from this build.") + "\n")
 	}
-	if r.Sampling != nil && r.Sampling.Args() != "" {
-		b.WriteString("\n" + hdr("Sampling") + " (written as llama-server defaults)\n" + stVal.Render(r.Sampling.Args()) + "\n")
-		if r.Sampling.Source != "" {
+	if a := r.SamplingInUse().Args(); a != "" {
+		b.WriteString("\n" + hdr("Sampling") + " (written as llama-server defaults; SAMP changes it)\n" + stVal.Render(a) + "\n")
+		if r.Sampling != nil && r.Sampling.Source != "" {
 			b.WriteString(stDim.Render(r.Sampling.Source) + "\n")
 		}
 	}
@@ -2104,22 +2151,6 @@ func (m *menu) helpRAM(r config.Model) string {
 	return b.String()
 }
 
-func (m *menu) helpSpeed(r config.Model) string {
-	var b strings.Builder
-	b.WriteString(hdr(r.ID) + "\n\n")
-	b.WriteString("TOK/S: how fast the model writes its answer, in tokens per second (a token is about 3/4 of a word).\n\n")
-	switch {
-	case r.SpeedTPS == 0:
-		b.WriteString(stDim.Render("Not measured on this kind of machine yet (?).") + "\n")
-	case r.SpeedEst:
-		fmt.Fprintf(&b, "About %s tokens/s: an %s, not a measurement (~).\n", stVal.Render(fmt.Sprintf("%.0f", r.SpeedTPS)), stWarn.Render("estimate"))
-	default:
-		fmt.Fprintf(&b, "%s tokens/s, measured with llama-bench (128 generated tokens, short prompt) on the %s backend.\n", stVal.Render(fmt.Sprintf("%.1f", r.SpeedTPS)), modelOpts(m.e, r).Backend)
-	}
-	b.WriteString("\nWith a long prompt the speed drops; reading the prompt (prompt processing) is a separate, much higher number. The notes of the model give the source.")
-	return b.String()
-}
-
 func (m *menu) helpCtx(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
@@ -2174,14 +2205,23 @@ func (m *menu) helpRank(r config.Model) string {
 	}
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
-	b.WriteString("Rank: from llm-provision eval, our own tests with exact answers: a 50 KB ledger (20 planted errors), a 100 KB project plan (40 known issues), 10 Go tasks with hidden tests. Score = 25 ledger + 25 plan + 50 coding; 1 is the best score, \"=\" is a tie.\n\n")
+	b.WriteString("EVAL: the rank from llm-provision eval, our own tests with exact answers: a 50 KB ledger (20 planted errors), a 100 KB project plan (34 planted issues), 10 Go tasks with hidden tests. Score = 25 ledger + 25 plan + 50 coding; 1 is the best score, \"=\" is a tie. " +
+		"Bonus: real faults of the plan that models found and that were not planted (14 so far). Finding one is never counted as wrong; it is listed below and gives no points. " +
+		"q after the rank: a quick eval ranked it (the ledger and 3 Go tasks, 16k thinking budget, at most 2 hours; score = 50 ledger + 50 coding), a rougher measure than the full eval.\n\n")
 	switch {
 	case r.Eval == nil:
 		b.WriteString(stDim.Render("This model has no eval result yet, so it is not ranked.") + "\n")
 	case r.Eval.Incomplete != "":
 		b.WriteString(stWarn.Render("Its last eval is incomplete, so it is not ranked: "+r.Eval.Incomplete+". Run eval again (e).") + "\n")
 	default:
-		fmt.Fprintf(&b, "Rank %s of %d ranked models, score %s (tested %s).\n\n", rankStyle(r).Render(r.Rank), n, stVal.Render(fmt.Sprintf("%.1f", r.Eval.Score)), r.Eval.Date)
+		fmt.Fprintf(&b, "Rank %s of %d ranked models, score %s (tested %s).\n", rankStyle(r).Render(r.Rank), n, stVal.Render(fmt.Sprintf("%.1f", r.Eval.Score)), r.Eval.Date)
+		if r.Eval.Quick() {
+			b.WriteString(stWarn.Render("Ranked by a quick eval.") + " Run the full eval for the full measure.\n")
+			if r.Eval.TimedOut {
+				b.WriteString(stWarn.Render("The 2-hour limit stopped it: the tests not run count 0.") + "\n")
+			}
+		}
+		b.WriteString("\n")
 		b.WriteString(evalDetail(*r.Eval))
 	}
 	b.WriteString("\n" + hdr("llama-perplexity") + " " + stDim.Render("(information, not in the score or the rank)") + "\n")
@@ -2195,9 +2235,12 @@ func (m *menu) helpRank(r config.Model) string {
 	} else {
 		b.WriteString(stDim.Render("  no result yet") + "\n")
 	}
-	b.WriteString("\n" + stKey.Render("e") + " opens the eval screen, " + stKey.Render("p") + " the perplexity screen (its help panel explains the scores and their caveats).")
+	b.WriteString("\n" + stKey.Render("Enter") + ": run the full or the quick eval of this model. " + stKey.Render("e") + " opens the eval screen for several models, " + stKey.Render("p") + " the perplexity screen.")
 	return b.String()
 }
+
+// PlanBonusText is what each bonus issue of the plan test is (set by the eval package from its key).
+var PlanBonusText = map[string]string{}
 
 // evalDetail is the result of each test: what was found, the points it gave and how long it took.
 func evalDetail(e config.EvalResult) string {
@@ -2217,6 +2260,12 @@ func evalDetail(e config.EvalResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Ledger"), stVal.Render(fmt.Sprintf("%.1f / 25", lp)), res(e.LedgerFound, config.EvalLedgerErrors, e.LedgerWrong, e.LedgerSkipped), t(e.LedgerMin))
 	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Plan"), stVal.Render(fmt.Sprintf("%.1f / 25", pp)), res(e.PlanFound, config.EvalPlanIssues, e.PlanWrong, e.PlanSkipped), t(e.PlanMin))
+	if e.PlanSkipped == "" && !e.Quick() {
+		fmt.Fprintf(&b, "  %s %s\n", hdr("Bonus"), stVal.Render(fmt.Sprintf("%d of %d", len(e.PlanBonus), config.EvalPlanBonus))+stDim.Render(" (real faults found that were not planted; no points)"))
+		for _, id := range e.PlanBonus {
+			fmt.Fprintf(&b, "    %s %s\n", stVal.Render(id), stDim.Render(PlanBonusText[id]))
+		}
+	}
 	fmt.Fprintf(&b, "%s %s\n  %d of %d test cases (%d on the first try)%s\n", hdr("Coding"), stVal.Render(fmt.Sprintf("%.1f / 50", cp)), e.CodingFinal, e.CodingTotal, e.CodingFirst, t(e.CodingMin))
 	fmt.Fprintf(&b, "\nTotal eval time %s.\n", stVal.Render(hm(e.Minutes)))
 	return b.String()

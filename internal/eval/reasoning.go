@@ -1,5 +1,5 @@
 // Package eval is `llm-provision eval`: tests with exact answers that rank the installed models. Reasoning: a
-// generated 50 KB stock ledger with exactly 20 planted errors, and a 100 KB project plan with 40 known issues.
+// generated 50 KB stock ledger with exactly 20 planted errors, and a 100 KB project plan with 34 planted issues (and bonus issues models found).
 // Coding: 10 Go tasks, each checked by a hidden go test file, two attempts, scored per test case.
 // `llm-provision perplexity` (llama.cpp's llama-perplexity) is separate and does not count for the rank.
 package eval

@@ -36,12 +36,17 @@ func usage() {
   sudo llm-provision models      Choose, install, move and remove models (a menu), and update them.
   sudo llm-provision plan        Show what setup would set up. Changes nothing.
   sudo llm-provision key         Print the Lemonade API key (llm-client asks for it).
-  sudo llm-provision eval [ID..] Rank the installed chat models (or the given ones): a 50 KB ledger with 20
-                                 planted errors, a 100 KB project plan with 40 known issues, 10 Go tasks with
+  sudo llm-provision eval [--quick] [ID..]  Rank the installed chat models (or the given ones): a 50 KB ledger with
+                                 20 planted errors, a 100 KB project plan with 34 planted issues, 10 Go tasks with
                                  hidden tests (two attempts). Writes each result into the config file (eval:); the
-                                 ranks come from those results. The models menu starts it too (e).
-  sudo llm-provision perplexity [ID..]  llama.cpp's llama-perplexity: HellaSwag + WinoGrande. Information only, not
-                                 in the rank (config: perplexity:). The models menu starts it too (p).
+                                 ranks come from those results. --quick: the ledger and the first 3 Go tasks,
+                                 16k thinking budget, at most 2 hours per model (score 50 ledger + 50 coding).
+                                 The models menu starts it too (e, or Enter on EVAL).
+  sudo llm-provision perplexity [--test=hellaswag|winogrande|both] [ID..]  llama.cpp's llama-perplexity.
+                                 Information only, not in the rank (config: perplexity:). Menu: p, or Enter on PPL.
+  sudo llm-provision bench [ID..]  llama-bench on ROCm and on Vulkan (4096-token prompt, 128 generated tokens);
+                                 the fastest backend (least time for 4096 + 512 tokens) becomes the model's
+                                 backend unless you chose one (config: bench:, backend:). Menu: b, or Enter on BENCH.
 
 Without the menus (for scripts; the config file decides everything):
   sudo llm-provision setup --apply [--dry-run]     apply the config file
@@ -214,7 +219,7 @@ func main() {
 	if (o.Apply || o.Update) && cmd != "setup" && cmd != "models" {
 		sys.Die("--apply and --update go with setup or models")
 	}
-	if o.DryRun && !o.Apply && !o.Update && cmd != "setup" && cmd != "models" && cmd != "eval" && cmd != "perplexity" {
+	if o.DryRun && !o.Apply && !o.Update && cmd != "setup" && cmd != "models" && cmd != "eval" && cmd != "perplexity" && cmd != "bench" {
 		sys.Die("--dry-run goes with setup / models --apply or --update")
 	}
 	if cmd == "install" {
@@ -257,11 +262,15 @@ func main() {
 	case "eval":
 		e.HW.DetectAll()
 		sys.SetMode(o.DryRun, true)
-		eval.Run(e, o.Positional[1:])
+		eval.Run(e, o.Positional[1:], o.Quick)
 	case "perplexity":
 		e.HW.DetectAll()
 		sys.SetMode(o.DryRun, true)
-		eval.RunPerplexity(e, o.Positional[1:])
+		eval.RunPerplexity(e, o.Positional[1:], o.Tests)
+	case "bench":
+		e.HW.DetectAll()
+		sys.SetMode(o.DryRun, true)
+		eval.RunBench(e, o.Positional[1:])
 	case "eval-rescore": // scores the saved eval answers again after an answer key changed
 		eval.Rescore(e)
 	case "key":

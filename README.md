@@ -18,11 +18,13 @@ A second program, `llm-client`, sets up [OpenCode](https://opencode.ai) on your 
 - **An external GPU** (for example an RX 9070 XT over OcuLink) used next to the iGPU: a model can run on one GPU or
   be split over both.
 - **A models menu** to choose, download, move, update and remove models, with the memory, speed and context each
-  needs on this machine.
+  needs on this machine, the sampling settings of each model, and its test results.
 - **Extra abilities around the chat models**: a small helper model (titles, summaries, subagent work), image input
   for models without vision, voice (text to speech) and speech to text, all through the same API and Lemonade's MCP
   server.
 - **A ranking of your models** from tests with exact answers (reasoning and coding), so you can pick the best one.
+  The config file comes with the results measured on a Ryzen AI Max+ 395, so a new install is ranked from the start.
+- **A benchmark per model** (ROCm against Vulkan); each model runs on the faster backend.
 - **Optional extras**: vLLM, the NPU, ComfyUI (image generation), DeepSeek Harness (a coding agent in the browser),
   a LAN-only firewall, ssh hardening, earlyoom and zram.
 
@@ -67,8 +69,9 @@ llm-client --url http://<server>:13305     # asks for the API key: sudo llm-prov
 | `sudo llm-provision models` | The models menu. |
 | `sudo llm-provision plan` | Shows what setup would do and what changed since the last run. Changes nothing. |
 | `sudo llm-provision key` | Prints the Lemonade API key. |
-| `sudo llm-provision eval [model ...]` | Ranks the installed chat models (see [Ranking](#ranking-your-models)). |
-| `sudo llm-provision perplexity [model ...]` | Runs llama.cpp's llama-perplexity on the models (information only). |
+| `sudo llm-provision eval [--quick] [model ...]` | Ranks the installed chat models (see [Ranking](#ranking-your-models)). |
+| `sudo llm-provision perplexity [--test=hellaswag\|winogrande\|both] [model ...]` | Runs llama.cpp's llama-perplexity on the models (information only). |
+| `sudo llm-provision bench [model ...]` | Measures each model on ROCm and on Vulkan; the faster backend becomes its backend. |
 
 Every command except `install` asks you to run `install` first.
 
@@ -114,10 +117,11 @@ optional parts.
 | d | move the model to the other disk |
 | c | context size: recommended, tested, the largest on one GPU or on both GPUs, the model's maximum, or a number |
 | h | make the chat model under the cursor the helper |
-| e | the eval screen (ranking) |
-| p | the perplexity screen |
+| e | the eval screen (ranking), for several models |
+| p | the perplexity screen, for several models |
+| b | the benchmark screen (ROCm against Vulkan), for several models |
 | r | the space kept free on each disk |
-| a | apply: shows every download, move, deletion and context change, then does them |
+| a | apply: shows every download, move, deletion and settings change (context, backend, sampling), then does them |
 | u | update: installed models whose files changed on Hugging Face, and new models from trusted publishers |
 | / | search |
 | f | filter: installed or not, where it fits, size, type, family, abliterated builds |
@@ -126,8 +130,18 @@ optional parts.
 | q | quit (asks when changes are not applied) |
 
 Columns: INST, MODEL, DISK, SIZE, RAM (memory at the chosen context: green fits the iGPU, yellow needs both GPUs,
-red does not fit), TOK/S (measured speed; `~` estimate, `?` not measured), CONTEXT and RANK. The help panel of the
-RANK field shows that model's test results in detail.
+red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter on these
+fields opens a small menu:
+
+| Field | Shows | Enter |
+|---|---|---|
+| SAMP | `def` = the maker's sampling, `own` = you changed a value | change temperature, top-p, top-k, min-p, repeat or presence penalty (empty = the maker's value), or reset all; the help shows the maker's value, yours, the one in use and where the recommendation comes from |
+| BENCH | writing speed in tokens/s on the backend in use, `R` ROCm or `V` Vulkan (grey: not measured here) | run the benchmark; choose the backend (default: the fastest measured) |
+| EVAL | the rank; `q` = ranked by a quick eval | run the full or the quick eval |
+| PPL | the average llama-perplexity score | run HellaSwag, WinoGrande or both |
+
+In the test screens (`e`, `p`, `b`) `a` ticks every model the list shows (search or filter first to narrow it), `n`
+none, `t` switches between the full and the quick eval or the perplexity tests. One test runs at a time.
 
 The tool downloads each model itself from Hugging Face (resumable; set `HF_TOKEN` for gated models) into
 `<disk>/models` and registers it with Lemonade. It picks the smallest set of GPUs that holds the chosen context.
@@ -155,16 +169,33 @@ exact answers, so the score needs no judgement:
 | Test | What the model gets | Points |
 |---|---|---|
 | Ledger | a 50 KB warehouse ledger with 20 planted errors (wrong sums, dates out of order, unknown orders and parts) | 25: found minus wrong |
-| Plan | a 100 KB project plan and log with 40 known issues (contradictions, stale statuses, broken rules, weak checks) | 25: found minus half the wrong lines |
+| Plan | a 100 KB project plan and log with 34 planted issues (contradictions, stale statuses, broken rules, weak checks) | 25: found minus half the wrong lines |
 | Coding | 10 Go tasks, each with hidden unit tests (145 cases); a second attempt sees the failing tests | 50: cases passed |
 
+Models also found real faults of the plan that were not planted. These are **bonus** issues (14 so far, in
+`internal/eval/plan/key.md`): a line that finds one is never counted as wrong, and the EVAL help lists the bonus
+issues each model found, but they give no points. After a run, the wrong lines are worth a look: a new real fault
+becomes a bonus issue and `sudo llm-provision eval-rescore` scores the saved answers again.
+
 The eval screen shows how long each model will take (minutes to hours, depending on the model) and runs the tests
-in the background, so you can leave the menu. Each result is saved in the config file, and the RANK column follows
+in the background, so you can leave the menu. Each result is saved in the config file, and the EVAL column follows
 it. The thinking of reasoning models is capped (80,000 tokens) so a model that loops still finishes.
 
+The shipped results come from a Ryzen AI Max+ 395 with 128 GB; run the eval again after you change a model's
+context, sampling or backend, or to measure your own machine.
+
+The **quick eval** (`eval --quick`, `t` on the eval screen, or Enter on EVAL) runs the ledger and the first 3 Go
+tasks with a 16,000-token thinking budget and stops after 2 hours (tests not run count 0). Its score is 50 ledger +
+50 coding; the rank shows `q`. It is a rougher measure, meant for sorting many models before a full eval.
+
+`b` (or `sudo llm-provision bench`) runs llama-bench once on ROCm and once on Vulkan (4096-token prompt, 128 written
+tokens). The faster backend, the one that needs less time for 4096 prompt + 512 written tokens, becomes the model's
+backend unless you chose one under BENCH; Lemonade gets the new setting straight away.
+
 `p` (or `sudo llm-provision perplexity`) runs llama.cpp's llama-perplexity tool: HellaSwag (common-sense sentence
-endings) and WinoGrande (pronoun resolution), 400 tasks each. These scores are shown for information and do not
-count for the rank: they are useful to compare quantizations of the same model, much less so between model families.
+endings) and WinoGrande (pronoun resolution), 400 tasks each, or one of them (`--test=`). These scores are shown
+for information and do not count for the rank: they are useful to compare quantizations of the same model, much
+less so between model families.
 
 ## Using the server
 
@@ -236,5 +267,3 @@ Releases are made by GitHub Actions. `tag.yml` holds the version of the next rel
 request. Each push to a branch runs the checks (go vet, the tests, and a check that no tag with that version
 exists yet). A merge into `main` tags the version, builds every binary with it and publishes them with their
 checksums as a GitHub release.
-
-The GIFs in `docs/images` are recorded with [vhs](https://github.com/charmbracelet/vhs) from `docs/tapes`.
