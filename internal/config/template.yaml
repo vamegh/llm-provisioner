@@ -213,6 +213,10 @@ trusted_publishers:
 #   notes           shown in the help pane
 #   sampling        the maker's recommended sampling (temp, top_p, top_k, min_p,
 #                   repeat_penalty, presence_penalty; source = where the values come from)
+#   sampling_override  your changes (models menu, SAMP): a value set here replaces the maker's
+#   backend         your backend choice (rocm | vulkan; models menu, BENCH); missing = the fastest one bench
+#                   measured, else options.backend
+#   bench           written by llm-provision bench (prompt / generation speed on ROCm and Vulkan, fastest)
 #   options         Lemonade load options: ctx (recommended context), backend (vulkan | rocm),
 #                   device (Vulkan0, ROCm0, "Vulkan0,Vulkan1"; empty = first GPU), args
 #                   (extra llama-server arguments; "-ngl all -fit off" is always added)
@@ -224,8 +228,8 @@ trusted_publishers:
 #   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
 #                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
 #   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
-#   eval            written by llm-provision eval (date, score, ledger / plan / coding results, minutes); the
-#                   rank is calculated from the scores
+#   eval            written by llm-provision eval (date, score, ledger / plan / coding results, minutes;
+#                   mode: quick for the quick eval); the rank is calculated from the scores
 # Hugging Face token for gated repos: environment variable HF_TOKEN.
 model_catalog:
   - id: flashnext-q4kxl
@@ -255,6 +259,22 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
+    rank: "5"
+    eval:
+      date: "2026-12-06"
+      score: 90.5
+      ledger_found: 19
+      ledger_wrong: 1
+      plan_found: 27
+      plan_wrong: 5
+      plan_bonus: [P35, P36]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 164
+      ledger_min: 39
+      plan_min: 36
+      coding_min: 87
   - id: flashnext-iq4xs
     description: 'Qwen3.8-Flash-Next IQ4_XS: same model, smaller file (94 GB)'
     type: chat
@@ -308,6 +328,28 @@ model_catalog:
     options:
       ctx: 262144
       backend: rocm
+    rank: "3"
+    eval:
+      date: "2026-12-06"
+      score: 93.8
+      ledger_found: 19
+      ledger_wrong: 1
+      plan_found: 29
+      plan_wrong: 0
+      plan_bonus: [P35, P36, P37, P41]
+      coding_first: 127
+      coding_final: 145
+      coding_total: 145
+      minutes: 264
+      ledger_min: 59
+      plan_min: 42
+      coding_min: 156
+    perplexity:
+      date: "2026-12-06"
+      hellaswag: 82.75
+      winogrande: 73.75
+      minutes: 7
+      estimated: true
   - id: qwen4-35b
     description: 'Qwen4-35B-A3B Q4_K_XL: MoE 3B active, very fast, 1M ctx, vision, MTP'
     type: chat
@@ -342,6 +384,56 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
+    rank: "1"
+    eval:
+      date: "2026-12-06"
+      score: 94.5
+      ledger_found: 20
+      ledger_wrong: 0
+      plan_found: 27
+      plan_wrong: 1
+      plan_bonus: [P35, P38, P39, P40, P48]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 30
+      ledger_min: 12
+      plan_min: 11
+      coding_min: 7
+  - id: qwen4-35b-q8
+    description: 'Qwen4-35B-A3B Q8_K_XL: near-lossless build of Qwen4-35B (MoE 3B active, 1M ctx, vision, MTP)'
+    type: chat
+    family: Qwen
+    install: false
+    lemonade_name: Qwen4-35B-A3B-UD-Q8_K_XL
+    hf:
+      files:
+        - repo: unsloth/Qwen4-35B-A3B-GGUF
+          dir: Qwen4-35B-A3B
+          include:
+            - UD-Q8_K_XL/*.gguf
+            - mmproj-BF16.gguf
+      expose:
+        - Qwen4-35B-A3B/UD-Q8_K_XL/Qwen4-35B-A3B-UD-Q8_K_XL-*.gguf
+        - Qwen4-35B-A3B/mmproj-BF16.gguf
+      readme: unsloth/Qwen4-35B-A3B-GGUF UD-Q8_K_XL + mmproj-BF16 (the engram table shard is read from disk with -lzm on).
+    size_gb: 64
+    ram_gib: 56
+    kv_gib_per_100k: 1.9
+    native_ctx: 1048576
+    notes: 'Same model as qwen4-35b at about 8 bits: 26 GB larger (its 22 GB engram table stays on disk with -lzm on), should lose almost nothing to quantization. Memory and speed estimated from the Q4_K_XL build, not measured yet.'
+    sampling:
+      temp: 1
+      top_p: 0.95
+      top_k: 20
+      min_p: 0
+      repeat_penalty: 1
+      presence_penalty: 0
+      source: 'Unsloth Qwen4 guide (unsloth.ai/docs/models/qwen4), thinking mode (non-thinking: 0.7 / 0.8 / 20 / 0 / presence 1.5)'
+    options:
+      ctx: 262144
+      backend: vulkan
+      args: -lzm on
   - id: gpt-oss-20b
     description: 'gpt-oss-20b: very fast small model for quick tasks (~80 t/s)'
     type: chat
@@ -364,6 +456,28 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
+    rank: "11"
+    eval:
+      date: "2026-12-06"
+      score: 49
+      ledger_found: 3
+      ledger_wrong: 18
+      plan_found: 6
+      plan_wrong: 26
+      plan_bonus: [P37, P48]
+      coding_first: 118
+      coding_final: 142
+      coding_total: 145
+      minutes: 19
+      ledger_min: 4
+      plan_min: 2
+      coding_min: 11
+    perplexity:
+      date: "2026-12-06"
+      hellaswag: 58.25
+      winogrande: 68.75
+      minutes: 2
+      estimated: true
   - id: glm53-flash
     description: 'GLM-5.3-Flash Q2_K_XL: thorough reasoning (slow, ~18 t/s)'
     type: chat
@@ -388,6 +502,28 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
+    rank: "2"
+    eval:
+      date: "2026-12-07"
+      score: 94.2
+      ledger_found: 19
+      ledger_wrong: 1
+      plan_found: 32
+      plan_wrong: 5
+      plan_bonus: [P35, P42, P46]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 273
+      ledger_min: 64
+      plan_min: 76
+      coding_min: 108
+    perplexity:
+      date: "2026-12-06"
+      hellaswag: 84
+      winogrande: 72.75
+      minutes: 26
+      estimated: true
   - id: gemma4-31b
     description: 'Gemma 4 31B: short, accurate answers, vision'
     type: chat
@@ -412,6 +548,28 @@ model_catalog:
     options:
       ctx: 262144
       backend: vulkan
+    rank: "6"
+    eval:
+      date: "2026-12-07"
+      score: 86.8
+      ledger_found: 20
+      ledger_wrong: 0
+      plan_found: 19
+      plan_wrong: 6
+      plan_bonus: [P35, P38, P40]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 160
+      ledger_min: 67
+      plan_min: 31
+      coding_min: 56
+    perplexity:
+      date: "2026-12-07"
+      hellaswag: 61.5
+      winogrande: 63.5
+      minutes: 6
+      estimated: true
   - id: gpt-oss-120b
     description: 'gpt-oss-120b: fast big model for chat and drafts, not for data-safety work'
     type: chat
@@ -435,6 +593,28 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
+    rank: "9"
+    eval:
+      date: "2026-12-07"
+      score: 51.8
+      ledger_found: 9
+      ledger_wrong: 11
+      plan_found: 11
+      plan_wrong: 17
+      plan_bonus: [P41, P48]
+      coding_first: 144
+      coding_final: 145
+      coding_total: 145
+      minutes: 24
+      ledger_min: 7
+      plan_min: 5
+      coding_min: 8
+    perplexity:
+      date: "2026-12-07"
+      hellaswag: 63.25
+      winogrande: 71.25
+      minutes: 4
+      estimated: true
   - id: dsv41-coder
     description: 'DeepSeek-V4.1 Flash Coder (expert-pruned IQ2_XXS): deep code and data audits; 1M context; 110 GB Engram table stays on SSD'
     type: chat
@@ -473,6 +653,22 @@ model_catalog:
       ctx: 1048576
       backend: vulkan
       args: -lm mmap
+    rank: "13"
+    eval:
+      date: "2026-12-08"
+      score: 42.6
+      ledger_found: 20
+      ledger_wrong: 0
+      plan_found: 26
+      plan_wrong: 4
+      plan_bonus: [P36, P42, P46]
+      coding_first: 0
+      coding_final: 0
+      coding_total: 145
+      minutes: 987
+      ledger_min: 39
+      plan_min: 106
+      coding_min: 842
   - id: mistral-small-4
     description: 'Mistral Small 4 119B Q4_K_XL: fast (~23 t/s), 1M context'
     type: chat
@@ -497,6 +693,21 @@ model_catalog:
     options:
       ctx: 1048576
       backend: vulkan
+    rank: "12"
+    eval:
+      date: "2026-12-08"
+      score: 43.8
+      ledger_found: 4
+      ledger_wrong: 16
+      plan_found: 2
+      plan_wrong: 6
+      coding_first: 98
+      coding_final: 127
+      coding_total: 145
+      minutes: 11
+      ledger_min: 3
+      plan_min: 3
+      coding_min: 6
   - id: qwen35-122b
     description: 'Qwen3.5-122B-A10B Q4_K_XL: older Qwen'
     type: chat
@@ -570,6 +781,22 @@ model_catalog:
     options:
       ctx: 524288
       backend: rocm
+    rank: "8"
+    eval:
+      date: "2026-12-08"
+      score: 80.4
+      ledger_found: 20
+      ledger_wrong: 1
+      plan_found: 18
+      plan_wrong: 18
+      plan_bonus: [P47]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 173
+      ledger_min: 65
+      plan_min: 55
+      coding_min: 52
   - id: dsv4-flash-iq3xxs
     description: 'DeepSeek-V4-Flash IQ3_XXS: 1M context, ~15 t/s'
     type: chat
@@ -630,6 +857,21 @@ model_catalog:
       ctx: 65536
       backend: vulkan
       args: -lm mmap
+    rank: "10"
+    eval:
+      date: "2026-12-08"
+      score: 50
+      ledger_found: 20
+      ledger_wrong: 552
+      plan_found: 0
+      plan_wrong: 0
+      plan_skipped: context 65536 is below 66679
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 89
+      ledger_min: 41
+      coding_min: 47
   - id: dsv41-iq2xxs
     description: 'DeepSeek-V4.1-Flash IQ2_XXS (unpruned): needs both GPUs, 98k context'
     type: chat
@@ -734,6 +976,22 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
+    rank: "4"
+    eval:
+      date: "2026-12-09"
+      score: 91.9
+      ledger_found: 20
+      ledger_wrong: 0
+      plan_found: 25
+      plan_wrong: 4
+      plan_bonus: [P35, P36, P37, P39, P40, P41, P43, P45]
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 191
+      ledger_min: 44
+      plan_min: 49
+      coding_min: 98
   - id: abl-flashnext-iq4xs
     description: 'ABLITERATED Qwen3.8-Flash-Next IQ4_XS (huihui-ai v2): safety refusals removed'
     type: chat
@@ -803,6 +1061,22 @@ model_catalog:
     options:
       ctx: 262144
       backend: rocm
+    rank: "7"
+    eval:
+      date: "2026-12-09"
+      score: 86
+      ledger_found: 16
+      ledger_wrong: 4
+      plan_found: 30
+      plan_wrong: 3
+      plan_bonus: [P36, P40, P41, P42, P44, P48]
+      coding_first: 141
+      coding_final: 145
+      coding_total: 145
+      minutes: 221
+      ledger_min: 55
+      plan_min: 49
+      coding_min: 117
   - id: qwen35-4b-helper
     description: 'Qwen3.5-4B (MTP) helper: small, fast, vision; thinking off. Titles, summaries and subagent work next to the big model'
     type: chat
@@ -833,6 +1107,21 @@ model_catalog:
       ctx: 32768
       backend: vulkan
       args: --reasoning off --spec-type draft-mtp
+    rank: "14"
+    eval:
+      date: "2026-12-09"
+      score: 23.1
+      ledger_found: 0
+      ledger_wrong: 0
+      ledger_skipped: context 32768 is below 40000
+      plan_found: 0
+      plan_wrong: 0
+      plan_skipped: context 32768 is below 66679
+      coding_first: 52
+      coding_final: 67
+      coding_total: 145
+      minutes: 3
+      coding_min: 3
   - id: qwen36-35b-fp8-vllm
     description: 'Qwen3.6-35B-A3B FP8 on vLLM (MoE, vision, tools): needs vLLM (setup, Optional)'
     type: chat

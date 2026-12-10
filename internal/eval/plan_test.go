@@ -12,8 +12,13 @@ import (
 
 func TestPlanKeyMatchesDocument(t *testing.T) {
 	doc, key := Plan()
-	if len(key) != PlanIssues {
-		t.Fatalf("key has %d issues, want %d", len(key), PlanIssues)
+	if Planted(key) != PlanIssues || len(key)-Planted(key) != PlanBonus {
+		t.Fatalf("key has %d planted and %d bonus issues, want %d and %d", Planted(key), len(key)-Planted(key), PlanIssues, PlanBonus)
+	}
+	for i, k := range key {
+		if k.Bonus != (i >= PlanIssues) {
+			t.Fatalf("%s: the planted issues come first, then the bonus ones", k.ID)
+		}
 	}
 	if n := len(doc); n < 95000 || n > 105000 {
 		t.Fatalf("document is %d bytes, want about 100 KB", n)
@@ -58,7 +63,7 @@ func TestScorePlan(t *testing.T) {
 		"S02 again: 15 models\n" + // P01 again, not wrong
 		"H1 S00 S02 S03 S05 S06 T12 T20 T33 L071 L403: everything\n" + // more than 8 ids: wrong
 		"No ids on this line."
-	f, w, miss := ScorePlan(ans, key)
+	f, w, miss, _ := ScorePlan(ans, key)
 	if f != 6 || w != 3 || len(miss) != PlanIssues-6 {
 		t.Fatalf("found %d wrong %d missed %d", f, w, len(miss))
 	}
@@ -70,11 +75,16 @@ func TestScorePlan(t *testing.T) {
 		}
 		perfect = append(perfect, strings.Join(ids, ", ")+": "+k.Kind)
 	}
-	if f, w, _ := ScorePlan(strings.Join(perfect, "\n"), key); f != PlanIssues || w != 0 {
-		t.Fatalf("answer from the key: found %d wrong %d", f, w)
+	if f, w, _, b := ScorePlan(strings.Join(perfect, "\n"), key); f != PlanIssues || w != 0 || len(b) != PlanBonus {
+		t.Fatalf("answer from the key: found %d wrong %d bonus %d", f, w, len(b))
 	}
-	r := Result{PlanFound: 40, PlanWrong: 4, ReasoningSkipped: "x"}
-	if s := r.Score(); s < 23.7 || s > 23.8 { // 25 * (40-2)/40
+	// a bonus issue is neither found nor wrong: it is listed as a bonus and gives no points
+	f, w, _, b := ScorePlan("T53, L107: still NOT STARTED although the template documents every key\nR09, L147: token on disk or not", key)
+	if f != 0 || w != 0 || strings.Join(b, " ") != "P41 P43" {
+		t.Fatalf("bonus: found %d wrong %d bonus %v", f, w, b)
+	}
+	r := Result{PlanFound: 34, PlanWrong: 4, ReasoningSkipped: "x", PlanBonus: []string{"P41"}}
+	if s := r.Score(); s < 23.5 || s > 23.6 { // 25 * (34-2)/34, the bonus adds nothing
 		t.Fatalf("score %.2f", s)
 	}
 }

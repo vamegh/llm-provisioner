@@ -18,7 +18,7 @@ func TestParsePerplexity(t *testing.T) {
 
 func TestScore(t *testing.T) {
 	r := Result{ReasoningFound: 18, ReasoningWrong: 2, PlanFound: 30, PlanWrong: 6, CodingFinal: 100, CodingTotal: 145}
-	if s := r.Score(); s < 71.3 || s > 71.4 { // 25*16/20 + 25*27/40 + 50*100/145 = 20 + 16.875 + 34.48
+	if s := r.Score(); s < 74.3 || s > 74.4 { // 25*16/20 + 25*27/34 + 50*100/145 = 20 + 19.85 + 34.48
 		t.Errorf("score %v", s)
 	}
 	r.ReasoningSkipped, r.PlanSkipped = "context", "context"

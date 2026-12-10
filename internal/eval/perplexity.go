@@ -105,9 +105,20 @@ func perplexity(bin, gguf, device, extra, data, kind string) (float64, string, e
 	return v, out, nil
 }
 
-// RunPerplexity is `llm-provision perplexity [model id ...]`: every installed chat model when no id is given.
-func RunPerplexity(e *env.Env, ids []string) {
-	sys.Step("llama-perplexity (llama.cpp): HellaSwag + WinoGrande, information only (not in the rank)")
+// PerplexityKinds are the llama-perplexity tests a --test value runs ("" or "both" = both).
+func PerplexityKinds(test string) []string {
+	switch test {
+	case "hellaswag", "winogrande":
+		return []string{test}
+	}
+	return []string{"hellaswag", "winogrande"}
+}
+
+// RunPerplexity is `llm-provision perplexity [--test=hellaswag|winogrande|both] [model id ...]`: every installed
+// chat model when no id is given. A run of one test keeps the model's last score of the other.
+func RunPerplexity(e *env.Env, ids []string, test string) {
+	kinds := PerplexityKinds(test)
+	sys.Step("llama-perplexity (llama.cpp): %s, information only (not in the rank)", strings.Join(kinds, " + "))
 	list := pickModels(e, ids)
 	bin := paths.LlamaLink + "/llama-perplexity"
 	fmt.Printf("  Models: %s\n  %s, %d tasks each test.\n", strings.Join(idsOf(list), ", "), bin, PerplexityTasks)
@@ -144,7 +155,14 @@ func RunPerplexity(e *env.Env, ids []string) {
 		_, _ = lemonade.Post(e, "/api/v1/unload", map[string]any{})
 		t0 := time.Now()
 		r := config.PerplexityResult{Date: time.Now().Format("2006-01-02")}
+		got := false
+		if old := m.Perplexity; old != nil && len(kinds) == 1 { // keep the score of the test not run now
+			r.HellaSwag, r.WinoGrande = old.HellaSwag, old.WinoGrande
+		}
 		for _, k := range []struct{ kind, url string }{{"hellaswag", hellaswagURL}, {"winogrande", winograndeURL}} {
+			if !sys.ContainsStr(kinds, k.kind) {
+				continue
+			}
 			data, err := dataFile(filepath.Join(Dir, "data"), k.url)
 			if err != nil {
 				sys.Warn("[%s] %s data: %v", m.ID, k.kind, err)
@@ -155,6 +173,7 @@ func RunPerplexity(e *env.Env, ids []string) {
 				sys.Warn("[%s] %v: %s", m.ID, err, errorLines(out))
 				continue
 			}
+			got = true
 			if k.kind == "hellaswag" {
 				r.HellaSwag = v
 			} else {
@@ -163,7 +182,7 @@ func RunPerplexity(e *env.Env, ids []string) {
 			fmt.Printf("    %-14s %.2f\n", k.kind, v)
 		}
 		r.Minutes = int(time.Since(t0).Minutes() + 0.5)
-		if r.HellaSwag == 0 && r.WinoGrande == 0 {
+		if !got {
 			sys.Warn("[%s] no llama-perplexity result (not saved)", m.ID)
 			continue
 		}

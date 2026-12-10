@@ -1,6 +1,6 @@
 package models
 
-// The models menu parts for eval (e), perplexity (p) and the helper (h).
+// The models menu parts for eval (e), perplexity (p), bench (b) and the helper (h).
 
 import (
 	"fmt"
@@ -17,14 +17,31 @@ import (
 	"llm-provisioner/internal/sys"
 )
 
-// EvalUnit and PerplexityUnit are the background jobs the menu starts (they survive leaving the menu or losing ssh).
+// EvalUnit, PerplexityUnit and BenchUnit are the background jobs the menu starts (they survive leaving the menu or
+// losing ssh).
 const (
 	EvalUnit       = "llm-eval"
 	PerplexityUnit = "llm-perplexity"
+	BenchUnit      = "llm-bench"
 )
 
-// stopHint tells how to stop a running eval or perplexity run.
-const stopHint = "sudo systemctl stop " + EvalUnit + " " + PerplexityUnit
+// stopHint tells how to stop a running eval, perplexity or bench run.
+const stopHint = "sudo systemctl stop " + EvalUnit + " " + PerplexityUnit + " " + BenchUnit
+
+// The tests the menu runs (the test screen's job).
+const (
+	jobEval  = "eval"
+	jobPPL   = "perplexity"
+	jobBench = "bench"
+)
+
+// pplTests are the choices of the perplexity test ("" = both).
+var pplTests = []string{"both", "hellaswag", "winogrande"}
+
+// pplTestName is a perplexity choice as the menu shows it.
+func pplTestName(t string) string {
+	return map[string]string{"both": "HellaSwag and WinoGrande", "hellaswag": "HellaSwag only", "winogrande": "WinoGrande only"}[t]
+}
 
 // EvalRunning returns what a running llm-provision eval is doing ("" when none runs): the progress file names a
 // live process.
@@ -40,9 +57,17 @@ func EvalRunning() string {
 	return strings.TrimSpace(l[1])
 }
 
-// evalMinutes is the expected length of one model's eval and what the number is based on: its own last run, the
-// measured runs of other models scaled by generation speed, or a rough guess when no model was measured yet.
-func pplMinutes(rows []config.Model, r config.Model) (int, string) {
+// pplMinutes is the expected length of one model's perplexity run (test: both, hellaswag or winogrande; one test
+// is about half) and what the number is based on.
+func pplMinutes(rows []config.Model, r config.Model, test string) (int, string) {
+	n, basis := pplMinutesBoth(rows, r)
+	if test == "hellaswag" || test == "winogrande" {
+		n = max((n+1)/2, 1)
+	}
+	return n, basis
+}
+
+func pplMinutesBoth(rows []config.Model, r config.Model) (int, string) {
 	if r.Perplexity != nil && r.Perplexity.Minutes > 0 && !r.Perplexity.Estimated {
 		return r.Perplexity.Minutes, "its last run"
 	}
@@ -59,13 +84,47 @@ func pplMinutes(rows []config.Model, r config.Model) (int, string) {
 	return 10, "a rough guess: no model measured yet"
 }
 
+// benchMinutes is the expected length of one model's benchmark: its last run, the average of the measured
+// models, or a guess from the file size (loading the file twice takes most of the time).
+func benchMinutes(rows []config.Model, r config.Model) (int, string) {
+	if r.Bench != nil && r.Bench.Minutes > 0 {
+		return r.Bench.Minutes, "its last run"
+	}
+	t, n := 0, 0
+	for _, x := range rows {
+		if x.Bench != nil && x.Bench.Minutes > 0 {
+			t += x.Bench.Minutes
+			n++
+		}
+	}
+	if n > 0 {
+		return (t + n/2) / n, fmt.Sprintf("the average of %d measured model(s)", n)
+	}
+	return 2 + r.SizeGB/25, "a rough guess from the file size: no model measured yet"
+}
+
+// quickMinutes is the expected length of a quick eval: its last quick run, else the full run's ledger time plus
+// 3 of its 10 coding tasks, else a third of the full estimate; never more than the 2-hour limit.
+func quickMinutes(rows []config.Model, r config.Model) (int, string) {
+	if e := r.Eval; e != nil && e.Quick() && e.Minutes > 0 && e.Incomplete == "" {
+		return e.Minutes, "its last quick run"
+	}
+	if e := r.Eval; e != nil && !e.Quick() && e.LedgerMin+e.CodingMin > 0 {
+		return min(e.LedgerMin+(e.CodingMin*3+5)/10, 120), "its last full run (ledger + 3 coding tasks), at most 2 hours"
+	}
+	n, basis := evalMinutes(rows, r)
+	return min((n+2)/3, 120), "a third of the full estimate (" + basis + "), at most 2 hours"
+}
+
+// evalMinutes is the expected length of one model's full eval and what the number is based on: its own last run,
+// the measured runs of other models scaled by generation speed, or a rough guess when no model was measured yet.
 func evalMinutes(rows []config.Model, r config.Model) (int, string) {
-	if r.Eval != nil && r.Eval.Minutes > 0 && r.Eval.Incomplete == "" {
+	if r.Eval != nil && r.Eval.Minutes > 0 && r.Eval.Incomplete == "" && !r.Eval.Quick() {
 		return r.Eval.Minutes, "its last run"
 	}
 	var work, nWork, mins, n float64
 	for _, x := range rows {
-		if x.Eval == nil || x.Eval.Minutes <= 0 || x.Eval.Incomplete != "" {
+		if x.Eval == nil || x.Eval.Minutes <= 0 || x.Eval.Incomplete != "" || x.Eval.Quick() {
 			continue
 		}
 		mins += float64(x.Eval.Minutes)
@@ -106,21 +165,43 @@ func (m *menu) onEvalTick() {
 		return
 	}
 	m.evalNow = now
+	m.reloadResults()
+}
+
+// reloadResults reads the eval, perplexity and bench results from the config file (a background run writes them).
+func (m *menu) reloadResults() {
 	res := config.EvalResults(m.e.O.ConfigFile)
 	ppl := config.PerplexityResults(m.e.O.ConfigFile)
+	bench := config.BenchResults(m.e.O.ConfigFile)
 	for i := range m.rows {
-		m.rows[i].Eval = res[m.rows[i].ID]
-		m.rows[i].Perplexity = ppl[m.rows[i].ID]
+		id := m.rows[i].ID
+		m.rows[i].Eval, m.rows[i].Perplexity, m.rows[i].Bench = res[id], ppl[id], bench[id]
+		if o, ok := m.orig[id]; ok { // results are not choices: no pending change
+			o.Eval, o.Perplexity, o.Bench = res[id], ppl[id], bench[id]
+			m.orig[id] = o
+		}
 	}
 	config.RankByEval(m.rows)
 	m.rebuild()
 }
 
-// evalCandidates are the installed chat models (the ones eval can test), unranked first.
+// testable says why a test cannot run on a model ("" = it can): eval needs an installed chat model, perplexity
+// and bench its GGUF file (llama.cpp tools).
+func (m *menu) testable(r config.Model, job string) string {
+	switch {
+	case recordedDisk(r.ID) == "" || !servedChat(r):
+		return r.ID + " is not an installed chat model (tick it and apply first)"
+	case job != jobEval && !llamaChat(r):
+		return r.ID + " is not a llama.cpp (GGUF) model: " + job + " runs llama.cpp's own tools on the file"
+	}
+	return ""
+}
+
+// evalCandidates are the models the screen's test can run on, the ones without a result first.
 func (m *menu) evalCandidates() []string {
 	var un, ranked []string
 	for _, r := range m.rows {
-		if recordedDisk(r.ID) == "" || !servedChat(r) {
+		if m.testable(r, m.job) != "" {
 			continue
 		}
 		if m.needsRun(r) {
@@ -143,34 +224,56 @@ func (m *menu) row(id string) config.Model {
 
 // needsRun: the model has no (complete) result of the screen's kind.
 func (m *menu) needsRun(r config.Model) bool {
-	if m.ppl {
+	switch m.job {
+	case jobPPL:
 		return r.Perplexity == nil
+	case jobBench:
+		return r.Bench == nil
 	}
 	return r.Eval == nil || r.Eval.Incomplete != ""
 }
 
 func (m *menu) minutes(r config.Model) (int, string) {
-	if m.ppl {
-		return pplMinutes(m.rows, r)
+	switch {
+	case m.job == jobPPL:
+		return pplMinutes(m.rows, r, m.pplTest)
+	case m.job == jobBench:
+		return benchMinutes(m.rows, r)
+	case m.quick:
+		return quickMinutes(m.rows, r)
 	}
 	return evalMinutes(m.rows, r)
 }
 
 // openPerplexity opens the perplexity screen (like the eval screen, for llm-provision perplexity).
-func (m *menu) openPerplexity() {
-	m.ppl = true
-	m.openEval()
-	if m.md != mdEval {
-		m.ppl = false
-	}
-}
+func (m *menu) openPerplexity() { m.openTests(jobPPL) }
 
-// openEval opens the eval screen with the installed models that have no result ticked.
-func (m *menu) openEval() {
+// openBench opens the benchmark screen (llm-provision bench).
+func (m *menu) openBench() { m.openTests(jobBench) }
+
+// openEval opens the eval screen.
+func (m *menu) openEval() { m.openTests(jobEval) }
+
+// openTests opens the test screen of a job with the models it can run on; the ones without a result are ticked.
+// With a search or filter only the models the list shows are offered (a = tick them all).
+func (m *menu) openTests(job string) {
+	m.job = job
 	m.evalNow = EvalRunning()
-	m.evalIDs, m.evalSel, m.evalCur = m.evalCandidates(), map[string]bool{}, 0
+	m.evalIDs, m.evalSel, m.evalCur = nil, map[string]bool{}, 0
+	for _, id := range m.evalCandidates() {
+		if !m.narrowed() || m.passes(m.row(id)) {
+			m.evalIDs = append(m.evalIDs, id)
+		}
+	}
 	if m.evalNow == "" && len(m.evalIDs) == 0 {
-		m.msg = "no installed chat model to evaluate (tick one and apply first)"
+		m.msg = "no installed model to test here (tick one and apply first; " + job + " needs a llama.cpp model for perplexity and bench)"
+		if job == jobEval {
+			m.msg = "no installed chat model to evaluate (tick one and apply first)"
+		}
+		if m.narrowed() {
+			m.msg += "; the search / filter hides the others"
+		}
+		m.job = ""
 		return
 	}
 	for _, id := range m.evalIDs {
@@ -178,6 +281,9 @@ func (m *menu) openEval() {
 	}
 	m.md = mdEval
 }
+
+// closeTests leaves the test screen.
+func (m *menu) closeTests() { m.md, m.job = mdNone, "" }
 
 func (m *menu) evalTotal() (int, int) {
 	t, n := 0, 0
@@ -194,7 +300,7 @@ func (m *menu) evalTotal() (int, int) {
 func (m *menu) keyEval(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.evalNow != "" {
 		if s := k.String(); s == "esc" || s == "q" || s == "enter" {
-			m.md, m.ppl = mdNone, false
+			m.closeTests()
 		}
 		return m, nil
 	}
@@ -212,70 +318,122 @@ func (m *menu) keyEval(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			id := m.evalIDs[m.evalCur]
 			m.evalSel[id] = !m.evalSel[id]
 		}
+	case "a":
+		for _, id := range m.evalIDs {
+			m.evalSel[id] = true
+		}
+	case "n":
+		m.evalSel = map[string]bool{}
+	case "t":
+		switch m.job {
+		case jobEval:
+			m.quick = !m.quick
+		case jobPPL:
+			for i, t := range pplTests {
+				if t == m.pplTest {
+					m.pplTest = pplTests[(i+1)%len(pplTests)]
+					break
+				}
+			}
+		}
 	case "enter":
 		if _, n := m.evalTotal(); n == 0 {
-			m.msg = "tick at least one model (space)"
+			m.msg = "tick at least one model (space, or a for all)"
 			return m, nil
 		}
-		m.startEval()
-		m.md, m.ppl = mdNone, false
+		var ids []string
+		for _, id := range m.evalIDs {
+			if m.evalSel[id] {
+				ids = append(ids, id)
+			}
+		}
+		m.startJob(m.job, ids)
+		m.closeTests()
 	case "esc", "q":
-		m.md = mdNone
-		m.ppl = false
+		m.closeTests()
 	}
 	return m, nil
 }
 
-// startEval runs llm-provision eval for the ticked models as the background unit llm-eval.
-func (m *menu) startEval() {
-	var ids []string
-	for _, id := range m.evalIDs {
-		if m.evalSel[id] {
-			ids = append(ids, id)
-		}
+// jobArgs are the command and flags of a test with the current choices (quick eval, perplexity test).
+func (m *menu) jobArgs(job string) []string {
+	switch {
+	case job == jobEval && m.quick:
+		return []string{"eval", "--quick"}
+	case job == jobPPL:
+		return []string{"perplexity", "--test=" + m.pplTest}
+	}
+	return []string{job}
+}
+
+// jobUnit is the background unit of a test.
+func jobUnit(job string) string {
+	return map[string]string{jobEval: EvalUnit, jobPPL: PerplexityUnit, jobBench: BenchUnit}[job]
+}
+
+// startJob runs llm-provision eval / perplexity / bench for the given models as a background unit. Only one test
+// runs at a time (they share the GPU memory).
+func (m *menu) startJob(job string, ids []string) {
+	if now := EvalRunning(); now != "" {
+		m.msg = "a test is running (" + now + "): wait for it or stop it (" + stopHint + ")"
+		return
 	}
 	bin, err := os.Executable()
 	if err != nil {
 		bin = paths.BinPath
 	}
-	unit, cmd := EvalUnit, "eval"
-	if m.ppl {
-		unit, cmd = PerplexityUnit, "perplexity"
-	}
-	args := append([]string{"--unit=" + unit, "--collect", "--property=OOMScoreAdjust=-900", bin, "--config", m.e.O.ConfigFile, cmd}, ids...)
+	unit, cmd := jobUnit(job), m.jobArgs(job)
+	args := append(append([]string{"--unit=" + unit, "--collect", "--property=OOMScoreAdjust=-900", bin, "--config", m.e.O.ConfigFile}, cmd...), ids...)
 	if out, err := exec.Command("systemd-run", args...).CombinedOutput(); err != nil {
-		m.msg = fmt.Sprintf("%s did not start: %v: %s", cmd, err, strings.TrimSpace(string(out)))
+		m.msg = fmt.Sprintf("%s did not start: %v: %s", job, err, strings.TrimSpace(string(out)))
 		return
 	}
-	m.evalNow = cmd + " starting: " + strings.Join(ids, ", ")
-	m.msg = cmd + " started in the background (journalctl -u " + unit + " -f follows it)"
+	what := strings.Join(cmd, " ")
+	m.evalNow = what + " starting: " + strings.Join(ids, ", ")
+	m.msg = what + " started in the background (journalctl -u " + unit + " -f follows it)"
 }
 
 func (m *menu) evalLines() []string {
 	if m.evalNow != "" {
 		return []string{"", "  " + stWarn.Render("Running: ") + m.evalNow, "",
-			"  Results appear in the list as each model finishes. Eval and perplexity never run at the same time.",
-			"  Follow it: " + stVal.Render("journalctl -u "+EvalUnit+" -f") + " (or " + PerplexityUnit + ")   Stop it: " + stVal.Render(stopHint),
+			"  Results appear in the list as each model finishes. Only one test (eval, perplexity, bench) runs at a time.",
+			"  Follow it: " + stVal.Render("journalctl -u "+EvalUnit+" -f") + " (or " + PerplexityUnit + ", " + BenchUnit + ")   Stop it: " + stVal.Render(stopHint),
 			"", "  " + stKey.Render("Esc") + " back to the list"}
 	}
-	l := []string{"", "  Eval tests each ticked model: the 50 KB ledger, the 100 KB plan and 10 Go tasks (two attempts).",
-		"  The result is written into the config file and ranks the model.", ""}
-	if m.ppl {
-		l = []string{"", "  Perplexity runs llama.cpp's llama-perplexity on each ticked model: HellaSwag and WinoGrande,",
+	var l []string
+	switch m.job {
+	case jobPPL:
+		l = []string{"", "  Perplexity runs llama.cpp's llama-perplexity on each ticked model: " + stVal.Render(pplTestName(m.pplTest)) + ",",
 			"  400 tasks each. Information only: it does not change the rank. The help panel has the caveats.", ""}
+	case jobBench:
+		l = []string{"", fmt.Sprintf("  Bench runs llama-bench on each ticked model, on ROCm and on Vulkan (%d-token prompt, 128 tokens written).", config.BenchPrompt),
+			fmt.Sprintf("  The faster backend (less time for %d + %d tokens) becomes the model's backend, unless you chose one.", config.BenchPrompt, config.BenchAnswer), ""}
+	default:
+		l = []string{"", "  " + stVal.Render("Full eval") + ": the 50 KB ledger, the 100 KB plan and 10 Go tasks (two attempts).",
+			"  The result is written into the config file and ranks the model.", ""}
+		if m.quick {
+			l = []string{"", "  " + stVal.Render("Quick eval") + ": the 50 KB ledger and the first 3 Go tasks, 16k thinking budget, at most 2 hours",
+				"  per model. Score 50 ledger + 50 coding; the rank shows q (ranked by a quick eval).", ""}
+		}
 	}
 	for i, id := range m.evalIDs {
 		r := m.row(id)
 		mins, _ := m.minutes(r)
 		st := stDim.Render("no result")
 		switch {
-		case m.ppl && r.Perplexity != nil:
+		case m.job == jobPPL && r.Perplexity != nil:
 			st = fmt.Sprintf("HellaSwag %.1f, WinoGrande %.1f (%s)", r.Perplexity.HellaSwag, r.Perplexity.WinoGrande, r.Perplexity.Date)
-		case m.ppl:
+		case m.job == jobPPL:
+		case m.job == jobBench && r.Bench != nil:
+			st = benchLine(*r.Bench)
+		case m.job == jobBench:
 		case r.Eval != nil && r.Eval.Incomplete != "":
 			st = stWarn.Render("incomplete (" + r.Eval.Date + "), not ranked")
 		case r.Eval != nil:
 			st = fmt.Sprintf("rank %s, score %.1f (%s)", r.Rank, r.Eval.Score, r.Eval.Date)
+			if r.Eval.Quick() {
+				st += " quick eval"
+			}
 		default:
 			st = stDim.Render("not ranked")
 		}
@@ -287,11 +445,29 @@ func (m *menu) evalLines() []string {
 		}
 	}
 	t, n := m.evalTotal()
+	keys := "  " + stKey.Render("space") + " tick   " + stKey.Render("a") + " all   " + stKey.Render("n") + " none   "
+	switch m.job {
+	case jobEval:
+		keys += stKey.Render("t") + map[bool]string{true: " full eval   ", false: " quick eval   "}[m.quick]
+	case jobPPL:
+		keys += stKey.Render("t") + " which test   "
+	}
 	return append(l, "",
 		"  "+stWarn.Render(fmt.Sprintf("%d model(s), about %s.", n, hm(t)))+" While it runs Lemonade's models are loaded and unloaded:",
 		"  other chat requests wait or are slow, and Apply is refused. It runs in the background:",
-		"  you can leave the menu.", "",
-		"  "+stKey.Render("space")+" tick   "+stKey.Render("Enter")+" start   "+stKey.Render("Esc")+" back to the list")
+		"  you can leave the menu. A search or filter limits this list to the models the list shows.", "",
+		keys+stKey.Render("Enter")+" start   "+stKey.Render("Esc")+" back to the list")
+}
+
+// benchLine is a bench result in one line.
+func benchLine(b config.BenchResult) string {
+	part := func(name string, pp, tg float64) string {
+		if pp <= 0 {
+			return name + " -"
+		}
+		return fmt.Sprintf("%s %.0f/%.0f", name, pp, tg)
+	}
+	return fmt.Sprintf("%s, %s t/s, fastest %s (%s)", part("ROCm", b.ROCmPP, b.ROCmTG), part("Vulkan", b.VulkanPP, b.VulkanTG), b.Fastest, b.Date)
 }
 
 // perplexityCaveats explain what the llama-perplexity scores mean and what they do not.
@@ -339,14 +515,17 @@ func (m *menu) helpPerplexity() string {
 }
 
 func (m *menu) helpEval() string {
-	if m.ppl {
+	if m.job == jobPPL {
 		return m.helpPerplexity()
 	}
 	if m.evalNow != "" {
-		return "Eval is running. Each model's result is written into the config file when that model is done; the ranks in the list follow."
+		return "A test is running. Each model's result is written into the config file when that model is done; the list follows."
 	}
 	s := "Eval: the ranking test (llm-provision eval). Models without a result are ticked.\n\nThe time per model is " +
 		"based on its last run, or estimated from the models already measured and the model's speed.\n"
+	if m.job == jobBench {
+		s = "Bench: llm-provision bench, ROCm against Vulkan. Models without a result are ticked.\n\nMost of the time is loading the file, once per backend.\n"
+	}
 	if m.evalCur < len(m.evalIDs) {
 		r := m.row(m.evalIDs[m.evalCur])
 		mins, basis := m.minutes(r)

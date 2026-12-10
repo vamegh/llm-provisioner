@@ -55,9 +55,26 @@ func TestMenuHelperKey(t *testing.T) {
 	}
 }
 
+// noResults removes the results the template ships with (the tests set their own).
+func noResults(m *menu) {
+	for i := range m.rows {
+		m.rows[i].Eval, m.rows[i].Perplexity, m.rows[i].Bench = nil, nil, nil
+	}
+	config.RankByEval(m.rows)
+}
+
+// The template ships with eval results, so a new install comes ranked.
+func TestTemplateRanked(t *testing.T) {
+	m := testMenu(t, false)
+	if r := m.row("qwen4-35b"); r.Rank != "1" || r.Eval == nil || len(r.Eval.PlanBonus) == 0 {
+		t.Fatalf("qwen4-35b: rank %q eval %+v", r.Rank, r.Eval)
+	}
+}
+
 // e lists the installed chat models, ticks the unranked ones and shows the time.
 func TestMenuEvalScreen(t *testing.T) {
 	m := testMenu(t, true)
+	noResults(m)
 	sys.StateSet("model_disk:qwen38-27b", "system")
 	sys.StateSet("model_disk:gpt-oss-20b", "system")
 	for i := range m.rows {
@@ -118,15 +135,17 @@ func TestPinHelperNone(t *testing.T) {
 // The help pane of the RANK column shows each test's result, points and minutes.
 func TestRankHelpDetail(t *testing.T) {
 	m := testMenu(t, true)
+	noResults(m)
 	r := m.goTo(t, "qwen38-27b")
-	r.Eval = &config.EvalResult{Date: "2026-12-07", Score: 94.1, LedgerFound: 20, PlanFound: 31, PlanWrong: 1, CodingFirst: 145,
+	PlanBonusText["P41"] = "T53 is NOT STARTED, but L107 and L119 say the template documents every key."
+	r.Eval = &config.EvalResult{Date: "2026-12-07", Score: 94.1, LedgerFound: 20, PlanFound: 31, PlanWrong: 1, PlanBonus: []string{"P41"}, CodingFirst: 145,
 		CodingFinal: 145, CodingTotal: 145, Minutes: 30, LedgerMin: 12, PlanMin: 11, CodingMin: 7}
 	r.Perplexity = &config.PerplexityResult{Date: "2026-12-07", HellaSwag: 70.5, WinoGrande: 72, Minutes: 6}
 	config.RankByEval(m.rows)
 	m.col = colRank
 	_, text := m.help()
 	s := ansi.Strip(text)
-	for _, want := range []string{"Rank 1 of 1", "score 94.1", "25.0 / 25", "20 of 20 found, 0 wrong, 12 min", "19.1 / 25", "31 of 40 found, 1 wrong, 11 min",
+	for _, want := range []string{"Rank 1 of 1", "score 94.1", "25.0 / 25", "20 of 20 found, 0 wrong, 12 min", "22.4 / 25", "31 of 34 found, 1 wrong, 11 min", "Bonus 1 of 14", "P41 T53 is NOT STARTED",
 		"50.0 / 50", "145 of 145 test cases (145 on the first try), 7 min", "not in the score", "HellaSwag 70.5", "place 1 of 1", "6 min", "Total eval time 30 min"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q:\n%s", want, s)
@@ -137,6 +156,7 @@ func TestRankHelpDetail(t *testing.T) {
 // p opens the perplexity screen: models without a perplexity result ticked; its help lists the results and caveats.
 func TestMenuPerplexityScreen(t *testing.T) {
 	m := testMenu(t, true)
+	noResults(m)
 	sys.StateSet("model_disk:qwen38-27b", "system")
 	sys.StateSet("model_disk:gpt-oss-20b", "system")
 	for i := range m.rows {
@@ -145,8 +165,8 @@ func TestMenuPerplexityScreen(t *testing.T) {
 		}
 	}
 	m.Update(key("p"))
-	if m.md != mdEval || !m.ppl || !m.evalSel["qwen38-27b"] || m.evalSel["gpt-oss-20b"] {
-		t.Fatalf("perplexity screen: md %v ppl %v sel %v msg %q", m.md, m.ppl, m.evalSel, m.msg)
+	if m.md != mdEval || m.job != jobPPL || !m.evalSel["qwen38-27b"] || m.evalSel["gpt-oss-20b"] {
+		t.Fatalf("perplexity screen: md %v job %v sel %v msg %q", m.md, m.job, m.evalSel, m.msg)
 	}
 	title, text := m.help()
 	s := ansi.Strip(text)
@@ -159,7 +179,7 @@ func TestMenuPerplexityScreen(t *testing.T) {
 		t.Fatalf("time estimate missing:\n%s", s)
 	}
 	m.Update(key("esc"))
-	if m.ppl || m.md != mdNone {
+	if m.job != "" || m.md != mdNone {
 		t.Fatal("esc leaves the perplexity screen")
 	}
 }
