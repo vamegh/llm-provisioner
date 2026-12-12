@@ -16,7 +16,8 @@ import (
 
 const llamaRepo = "https://github.com/ggml-org/llama.cpp"
 
-var llamaSrc = paths.StateDir + "/src/llama.cpp"
+// oldSrc is where earlier versions kept a llama.cpp checkout between builds (now each build clones a fresh copy).
+var oldSrc = paths.StateDir + "/src/llama.cpp"
 var tagRe = regexp.MustCompile(`refs/tags/(b\d+)$`)
 
 func llamaLatestTag() string {
@@ -95,6 +96,23 @@ func Install(e *env.Env) {
 	}
 }
 
+// removeOldCheckout deletes the llama.cpp checkout earlier versions kept in oldSrc (and its folder when empty).
+func removeOldCheckout(e *env.Env) {
+	if !sys.IsDir(oldSrc) {
+		return
+	}
+	if e.O.DryRun {
+		sys.Dry("remove the old llama.cpp checkout %s (builds now use a fresh copy)", oldSrc)
+		return
+	}
+	if err := os.RemoveAll(oldSrc); err != nil {
+		sys.Warn("could not remove the old llama.cpp checkout %s: %v", oldSrc, err)
+		return
+	}
+	_ = os.Remove(filepath.Dir(oldSrc)) // only when empty
+	sys.Info("removed the old llama.cpp checkout %s (builds now use a fresh copy)", oldSrc)
+}
+
 func llamaInstallSource(e *env.Env) {
 	sys.Step("llama.cpp (build from source)")
 	want := e.O.LlamaCppRef
@@ -111,39 +129,46 @@ func llamaInstallSource(e *env.Env) {
 		return
 	}
 	sys.Info("building llama.cpp %s for HIP targets [%s] + Vulkan (this takes 20-40 minutes)", want, targets)
-	srcDir := paths.StateDir + "/src"
-	builder := sys.BuilderUser()
-	if !sys.IsDir(srcDir) {
+	removeOldCheckout(e)
+	// a fresh copy of the tag for every build, in a new folder that is removed afterwards (also when it fails)
+	work := filepath.Join(os.TempDir(), "llm-provision-llama.cpp-"+want+"-XXXX")
+	if !e.O.DryRun {
+		d, err := os.MkdirTemp("/var/tmp", "llm-provision-llama.cpp-"+want+"-")
+		if err != nil {
+			sys.Die("llama.cpp %s: cannot create a build folder in /var/tmp: %v", want, err)
+		}
+		work = d
+		if u := sys.BuilderUser(); u != "" {
+			if err := sys.Run("chown", u, work); err != nil {
+				_ = os.RemoveAll(work)
+				sys.Die("llama.cpp %s: cannot give the build folder %s to %s: %v", want, work, u, err)
+			}
+		}
+	}
+	src := filepath.Join(work, "llama.cpp")
+	cleanup := func() {
 		if !e.O.DryRun {
-			sys.EnsureDirQuiet(paths.StateDir, 0755)
-		}
-		sys.EnsureDir(0755, "", srcDir)
-		if builder != "" {
-			_ = sys.Run("chown", builder, srcDir)
-		}
-	} else if builder != "" {
-		if owner := sys.Out("stat", "-c", "%U", srcDir); owner != builder {
-			sys.Die("%s belongs to %s, not %s; this tool does not change existing directories. Run it as that user (sudo from their account) or fix the owner yourself.", srcDir, owner, builder)
+			_ = os.RemoveAll(work)
 		}
 	}
-	if !sys.IsDir(llamaSrc + "/.git") {
-		if err := sys.RunAsBuilder(nil, "git", "clone", "--filter=blob:none", llamaRepo, llamaSrc); err != nil {
-			sys.Die("git clone failed")
+	// step runs one command of the build; on failure it removes the build folder and stops with what failed, where
+	// and the end of the command's output
+	step := func(what, dir string, env []string, name string, args ...string) {
+		cmdline, tail, err := sys.RunAsBuilderIn(dir, env, name, args...)
+		if err == nil {
+			return
 		}
+		cleanup()
+		sys.Die("llama.cpp %s: %s failed (%v)\n        repository: %s (tag %s)\n        folder:     %s (removed)\n        command:    %s\n        output (last lines):\n%s",
+			want, what, err, llamaRepo, want, src, cmdline, sys.Indent(sys.OrStr(tail, "(none)"), "          "))
 	}
-	if err := sys.RunAsBuilder(nil, "git", "-C", llamaSrc, "fetch", "-q", "--tags", "origin"); err != nil {
-		sys.Die("git fetch failed")
-	}
-	if err := sys.RunAsBuilder(nil, "git", "-C", llamaSrc, "checkout", "-q", "-f", want); err != nil {
-		sys.Die("git checkout %s failed", want)
-	}
-	_ = sys.RunAsBuilder(nil, "rm", "-rf", llamaSrc+"/build")
+	step("downloading the source (git clone)", work, nil, "git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth", "1", "--branch", want, llamaRepo, src)
 	hipcxx, hippath := "", ""
 	if e.O.ROCm && sys.FileExists("/opt/rocm/bin/hipconfig") {
 		hipcxx = sys.Out("/opt/rocm/bin/hipconfig", "-l") + "/clang"
 		hippath = sys.Out("/opt/rocm/bin/hipconfig", "-R")
 	}
-	args := []string{"-S", llamaSrc, "-B", llamaSrc + "/build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+	args := []string{"-S", src, "-B", src + "/build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
 		"-DGGML_VULKAN=ON", "-DGGML_NATIVE=ON", "-DLLAMA_BUILD_TESTS=OFF"}
 	if hipcxx != "" {
 		args = append(args, "-DGGML_HIP=ON", "-DAMDGPU_TARGETS="+targets)
@@ -151,12 +176,8 @@ func llamaInstallSource(e *env.Env) {
 		sys.Warn("ROCm not available: building Vulkan only")
 	}
 	env := []string{"PATH=/opt/rocm/bin:" + os.Getenv("PATH"), "HIPCXX=" + hipcxx, "HIP_PATH=" + hippath}
-	if err := sys.RunAsBuilder(env, "cmake", args...); err != nil {
-		sys.Die("cmake configure failed")
-	}
-	if err := sys.RunAsBuilder(env, "cmake", "--build", llamaSrc+"/build", "-j"+buildJobs(e)); err != nil {
-		sys.Die("llama.cpp build failed")
-	}
+	step("configuring the build (cmake)", src, env, "cmake", args...)
+	step("compiling (cmake --build)", src, env, "cmake", "--build", src+"/build", "-j"+buildJobs(e))
 	dest := "/opt/llama.cpp-" + want
 	_ = sys.Run("rm", "-rf", dest)
 	if !e.O.DryRun {
@@ -164,7 +185,11 @@ func llamaInstallSource(e *env.Env) {
 			sys.Die("cannot create %s: %v", dest, err)
 		}
 	}
-	sys.Must("cp", "-a", llamaSrc+"/build/bin/.", dest+"/")
+	if err := sys.Run("cp", "-a", src+"/build/bin/.", dest+"/"); err != nil {
+		cleanup()
+		sys.Die("llama.cpp %s: copying the programs from %s/build/bin to %s failed: %v", want, src, dest, err)
+	}
+	cleanup()
 	// ELF files must find their sibling libraries; the lemonade user cannot read the build tree.
 	if sys.Have("patchelf") {
 		if !e.O.DryRun {

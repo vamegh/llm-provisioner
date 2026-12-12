@@ -252,8 +252,8 @@ func modelsWriteOptions(e *env.Env) {
 	for _, i := range e.Selected {
 		m := e.O.Catalog[i]
 		if pulled(m) { // Lemonade's own recipe (kokoro, whispercpp, vllm, flm): no llama.cpp options
-			if o := modelOpts(e, m); backendModel(m) && o.Ctx > 0 {
-				lemonade.RecipeOptionsSet(e, m.Pull, map[string]any{"ctx_size": o.Ctx})
+			if o := modelOpts(e, m); servedChat(m) && o.Ctx > 0 { // chat models of vLLM / the NPU: their context
+				lemonade.RecipeOptionsSet(e, lemonadeID(m), map[string]any{"ctx_size": o.Ctx})
 			}
 			continue
 		}
@@ -267,11 +267,16 @@ func modelsWriteOptions(e *env.Env) {
 	if !lemonade.WaitReady(e) {
 		sys.Warn("Lemonade slow to restart")
 	}
-	if !e.O.DryRun && sys.StateGet("helper_pin") != "" {
+	if !e.O.DryRun && startLoads() {
 		if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
-			sys.Warn("the helper could not be loaded pinned (journalctl -u %s)", HelperUnit)
+			sys.Warn("the helper / default model could not be loaded (journalctl -u %s)", HelperUnit)
 		} else {
-			sys.OK("helper %s loaded and pinned in Lemonade", sys.StateGet("helper_pin"))
+			if h := sys.StateGet("helper_pin"); h != "" {
+				sys.OK("helper %s loaded and pinned in Lemonade", h)
+			}
+			if d := sys.StateGet("default_model"); d != "" {
+				sys.OK("default model %s loaded in Lemonade", d)
+			}
 		}
 	}
 }
@@ -299,9 +304,9 @@ func RewriteOptions(e *env.Env, list []config.Model) {
 	if !lemonade.WaitReady(e) {
 		sys.Warn("Lemonade slow to restart")
 	}
-	if !e.O.DryRun && sys.StateGet("helper_pin") != "" {
+	if !e.O.DryRun && startLoads() {
 		if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
-			sys.Warn("the helper could not be loaded pinned (journalctl -u %s)", HelperUnit)
+			sys.Warn("the helper / default model could not be loaded (journalctl -u %s)", HelperUnit)
 		}
 	}
 }

@@ -103,13 +103,15 @@ type itemKind int
 const (
 	itType itemKind = iota
 	itFamily
+	itFormat
 	itModel
 )
 
-// item is one line of the list: a type heading, a family heading or a model (index into rows).
+// item is one line of the list: a type heading, a family heading, a format heading (llama.cpp, vLLM, ...) or a
+// model (index into rows).
 type item struct {
 	kind             itemKind
-	typ, fam         string
+	typ, fam, format string
 	row              int
 	count, installed int
 }
@@ -126,7 +128,8 @@ const (
 	mdUpdate
 	mdQuit
 	mdEval
-	mdAct // the menu of a field (BENCH, SAMP, EVAL, PPL)
+	mdAct  // the menu of a field (BENCH, SAMP, EVAL, PPL)
+	mdKeys // the F1 page: the keys of the screen in use
 )
 
 var typeOrder = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
@@ -185,13 +188,6 @@ type frow struct {
 	kind, key string // kind: show fitOne fitBoth fitNone min max abl head type famsearch fam ok clear
 }
 
-// updMsg is the answer of the update check.
-type updMsg struct {
-	changed []Changed
-	cands   []Candidate
-	err     error
-}
-
 type menu struct {
 	e       *env.Env
 	rows    []config.Model // working copy of the catalog (the choices)
@@ -224,7 +220,7 @@ type menu struct {
 
 	busy   bool
 	upd    []Changed
-	cands  []Candidate
+	hub    *hubState // the Update menu
 	updCur int
 	updSel map[int]bool
 	action string // apply | update | "" (quit)
@@ -238,8 +234,13 @@ type menu struct {
 	pplTest string // perplexity: both, hellaswag or winogrande
 	acts    []act  // the field menu (mdAct)
 	actCur  int
-	w, h    int
-	listH   int
+
+	keysMd    modal // the screen the F1 page explains
+	keysTop   int
+	helpFocus bool // ? moved into the help panel: the keys scroll it
+	helpTop   int  // first line of the help panel shown
+	w, h      int
+	listH     int
 }
 
 func typeOf(r config.Model) string {
@@ -257,6 +258,27 @@ func famOf(r config.Model) string {
 }
 
 func famKey(t, f string) string { return "f:" + t + "/" + f }
+
+func formatKey(t, f, g string) string { return "g:" + t + "/" + f + "/" + g }
+
+// formats are the groups of a family, in their order: how the model is run.
+var formats = []string{"gguf", "vllm", "npu", "lemonade"}
+
+var formatLabel = map[string]string{"gguf": "llama.cpp (GGUF)", "vllm": "vLLM", "npu": "NPU (FastFlowLM)", "lemonade": "Lemonade"}
+
+// formatOf is the group a model belongs to: llama.cpp GGUF files, vLLM, the NPU, or one of Lemonade's own backends
+// (speech to text, voice).
+func formatOf(r config.Model) string {
+	switch {
+	case r.Recipe == "vllm":
+		return "vllm"
+	case r.Recipe == "flm":
+		return "npu"
+	case pulled(r):
+		return "lemonade"
+	}
+	return "gguf"
+}
 
 func isAbl(r config.Model) bool {
 	u := strings.ToUpper(r.ID + " " + name(r) + " " + r.Description)
@@ -494,15 +516,35 @@ func (m *menu) rebuild() {
 			if m.fold[famKey(t, f)] && !act {
 				continue
 			}
-			m.sortRows(l)
+			byFormat := map[string][]int{}
 			for _, i := range l {
-				m.items = append(m.items, item{kind: itModel, typ: t, fam: f, row: i})
+				byFormat[formatOf(m.rows[i])] = append(byFormat[formatOf(m.rows[i])], i)
+			}
+			for _, g := range formats {
+				gl := byFormat[g]
+				if len(gl) == 0 {
+					continue
+				}
+				gi := 0
+				for _, i := range gl {
+					if m.rows[i].Install {
+						gi++
+					}
+				}
+				m.items = append(m.items, item{kind: itFormat, typ: t, fam: f, format: g, count: len(gl), installed: gi})
+				if m.fold[formatKey(t, f, g)] && !act {
+					continue
+				}
+				m.sortRows(gl)
+				for _, i := range gl {
+					m.items = append(m.items, item{kind: itModel, typ: t, fam: f, format: g, row: i})
+				}
 			}
 		}
 	}
 	if hadCur {
 		for i, it := range m.items {
-			if it.kind == keep.kind && it.typ == keep.typ && it.fam == keep.fam && (it.kind != itModel || it.row == keep.row) {
+			if it.kind == keep.kind && it.typ == keep.typ && it.fam == keep.fam && it.format == keep.format && (it.kind != itModel || it.row == keep.row) {
 				m.cur = i
 				return
 			}
@@ -532,8 +574,11 @@ func (m *menu) curModel() (*config.Model, bool) {
 }
 
 func (m *menu) foldKey(it item) string {
-	if it.kind == itType {
+	switch it.kind {
+	case itType:
 		return "t:" + it.typ
+	case itFormat:
+		return formatKey(it.typ, it.fam, it.format)
 	}
 	return famKey(it.typ, it.fam)
 }
@@ -653,7 +698,7 @@ func (m *menu) pending() bool {
 	}
 	for _, r := range m.rows {
 		o := m.orig[r.ID]
-		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper || r.Backend != o.Backend || sampChanged(r, o) {
+		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper || r.Default != o.Default || r.Backend != o.Backend || sampChanged(r, o) {
 			return true
 		}
 	}
@@ -784,6 +829,10 @@ func (m *menu) setCtx(n int) {
 
 func (m *menu) openInput(kind, val string) {
 	m.inputFor = kind
+	m.input.CharLimit = 9 // numbers
+	if kind == "publisher" || kind == "famsearch" || kind == "hubsearch" || strings.HasPrefix(kind, "samp:") {
+		m.input.CharLimit = 96
+	}
 	m.input.SetValue(val)
 	m.input.CursorEnd()
 	m.input.Focus()
@@ -791,16 +840,7 @@ func (m *menu) openInput(kind, val string) {
 	m.md = mdInput
 }
 
-func (m *menu) startUpdate() (tea.Model, tea.Cmd) {
-	m.busy = true
-	m.msg = "checking Hugging Face: changed files of installed models, new models from the trusted publishers ..."
-	return m, m.checkUpdates
-}
-
-func (m *menu) checkUpdates() tea.Msg {
-	c, err := FindCandidates(m.e)
-	return updMsg{ChangedModels(m.e), c, err}
-}
+func (m *menu) startUpdate() (tea.Model, tea.Cmd) { return m.openHub() }
 
 // ---- keys -------------------------------------------------------------------------------------------------------
 
@@ -814,26 +854,17 @@ func (m *menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case evalTick:
 		m.onEvalTick()
 		return m, tickEval()
-	case updMsg:
-		m.busy, m.msg = false, ""
-		if k.err != nil {
-			m.msg = "update check failed: " + k.err.Error()
-		}
-		m.upd, m.cands, m.updCur, m.updSel = nil, k.cands, 0, map[int]bool{}
-		for _, c := range k.changed {
-			if !c.Unknown {
-				m.updSel[len(m.upd)] = true
-			}
-			m.upd = append(m.upd, c)
-		}
-		m.md = mdUpdate
-		return m, nil
+	case hubChangedMsg, hubListMsg, hubDetailMsg, hubPubMsg:
+		return m, m.onHubMsg(msg)
 	case tea.KeyMsg:
 		if k.String() == "ctrl+c" {
 			m.action = ""
 			return m, tea.Quit
 		}
 		if m.busy {
+			return m, nil
+		}
+		if m.keyGlobal(k) {
 			return m, nil
 		}
 		switch m.md {
@@ -864,7 +895,7 @@ func (m *menu) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		case mdUpdate:
-			return m.keyUpdate(k)
+			return m.keyHub(k)
 		case mdQuit:
 			switch k.String() {
 			case "a", "enter":
@@ -928,18 +959,25 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q", "esc":
 		return m.quit()
 	case "up", "k":
-		if m.focus != focList {
+		switch {
+		case m.focus == focReserve:
+		case m.focus != focList:
 			m.focus = focList
-		} else if m.cur > 0 {
+		case m.cur > 0:
 			m.cur--
+		default: // from the top of the list to the reserve
+			m.focus = focReserve
 		}
 	case "down", "j":
-		if m.focus == focList {
+		switch m.focus {
+		case focList:
 			if m.cur < len(m.items)-1 {
 				m.cur++
 			} else {
 				m.focus = focApply
 			}
+		case focReserve: // back to the top of the list
+			m.focus, m.cur = focList, 0
 		}
 	case "pgdown":
 		m.cur = min(m.cur+page, len(m.items)-1)
@@ -993,7 +1031,7 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			switch m.col {
 			case colInst:
-				m.toggleInstall()
+				m.cycleInst()
 			case colDisk:
 				m.toggleDisk()
 			case colCtx:
@@ -1008,7 +1046,7 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if haveItem && it.kind != itModel {
 			m.setFold(it, !m.fold[m.foldKey(it)])
 		} else {
-			m.toggleInstall()
+			m.cycleInst()
 		}
 	case "d":
 		m.toggleDisk()
@@ -1150,6 +1188,12 @@ func (m *menu) keyInput(k tea.KeyMsg, msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.rebuild()
 		case "famsearch":
 			m.famQ = strings.TrimSpace(m.input.Value())
+		case "publisher":
+			if p := strings.TrimSpace(m.input.Value()); p != "" {
+				m.setSafe(p, true)
+			}
+		case "hubsearch":
+			m.hub.search, m.hub.cur, m.hub.top = strings.TrimSpace(m.input.Value()), 0, 0
 		default:
 			if key, ok := strings.CutPrefix(m.inputFor, "samp:"); ok {
 				m.setSampling(key, strings.TrimSpace(m.input.Value()))
@@ -1248,8 +1292,9 @@ func (m *menu) keyFilter(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// keyUpdate is the screen of the installed models with changed files (in the Update menu).
 func (m *menu) keyUpdate(k tea.KeyMsg) (tea.Model, tea.Cmd) {
-	n := len(m.upd) + len(m.cands)
+	n := len(m.upd)
 	switch k.String() {
 	case "up", "k":
 		if m.updCur > 0 {
@@ -1274,9 +1319,9 @@ func (m *menu) keyUpdate(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 		}
-		m.md, m.msg = mdNone, "nothing was ticked: no update"
+		m.msg = "nothing is ticked: no update"
 	case "esc", "q":
-		m.md = mdNone
+		m.hub.screen = uHome
 	}
 	return m, nil
 }
@@ -1385,8 +1430,11 @@ func (m *menu) View() string {
 	if side {
 		lw = inner - rw - 1
 	}
-	bodyH := h - 9
+	bodyH := h - 7 - len(m.footer())
 	helpTitle, helpText := m.help()
+	if m.helpFocus {
+		helpTitle += " (scrolling)"
+	}
 	var out []string
 	out = append(out, B("┌")+stTitle.Render(" llm-provision ")+B("─ ")+stHead.Render("Models")+" "+B(hl(inner-24)+"┐"))
 	out = append(out, B("│")+fitW(" "+m.statusLine(), inner)+B("│"))
@@ -1464,7 +1512,7 @@ func (m *menu) statusLine() string {
 
 // apiLine is the address and key other machines use (llm-client asks for the key).
 func (m *menu) apiLine() string {
-	k := lemonade.MaskedKey()
+	k := lemonade.APIKey()
 	if k == "" {
 		k = "none (sudo llm-provision setup generates it)"
 	}
@@ -1496,7 +1544,7 @@ func (m *menu) leftTitle() string {
 	case mdApply:
 		t = "Apply these changes?"
 	case mdUpdate:
-		t = "Update"
+		t = m.hubTitle()
 	case mdQuit:
 		t = "Quit"
 	case mdEval:
@@ -1509,6 +1557,8 @@ func (m *menu) leftTitle() string {
 		}
 	case mdAct:
 		t = m.actTitle()
+	case mdKeys:
+		t = "Keys (F1)"
 	}
 	return stTitle.Render(t)
 }
@@ -1527,11 +1577,16 @@ func (m *menu) leftLines(w, h int) []string {
 	case mdApply:
 		l = m.applyLines()
 	case mdUpdate:
-		l = m.updateLines()
+		l = m.hubLines(w, h)
 	case mdEval:
 		l = m.evalLines()
 	case mdAct:
 		l = m.actLines()
+	case mdKeys:
+		l = m.keysLines(w)
+		if len(l) > h {
+			l = l[min(m.keysTop, len(l)-h):]
+		}
 	case mdQuit:
 		l = []string{"", "  The changes are not applied yet.", "",
 			"  " + stKey.Render("a") + " apply them    " + stKey.Render("d") + " discard them and quit    " + stKey.Render("Esc") + " back to the list"}
@@ -1610,6 +1665,8 @@ func (m *menu) itemLine(i, w int) string {
 			if typeLabel[it.typ] == "" {
 				t = fmt.Sprintf("%s %s (%d)", arrow, it.typ, it.count)
 			}
+		} else if it.kind == itFormat {
+			t = fmt.Sprintf("    %s %s (%d)", arrow, formatLabel[it.format], it.count)
 		} else {
 			t = fmt.Sprintf("  %s %s (%d)", arrow, it.fam, it.count)
 		}
@@ -1617,8 +1674,11 @@ func (m *menu) itemLine(i, w int) string {
 			t += fmt.Sprintf("   %d chosen", it.installed)
 		}
 		st := stTitle
-		if it.kind == itFamily {
+		switch it.kind {
+		case itFamily:
 			st = stHead
+		case itFormat:
+			st = stVal
 		}
 		return cur + bg(st).Render(fitW(t, w-2))
 	}
@@ -1642,11 +1702,15 @@ func (m *menu) itemLine(i, w int) string {
 			if r.Install {
 				t, st = "[x]", stOK
 			}
+			if r.Install && r.Default {
+				t = "[D]"
+			}
 		case colModel:
 			t = r.ID
 			if isAbl(r) {
 				t, st = "⚠ "+r.ID, stAbl
 			}
+
 		case colDisk:
 			t = diskOf(r)
 			if ch.sign == "→" {
@@ -1816,6 +1880,9 @@ func (m *menu) applyLines() []string {
 	if m.reserve != m.e.O.ReserveGB {
 		l = append(l, "  "+stVal.Render(fmt.Sprintf("Reserve: %d GB → %d GB", m.e.O.ReserveGB, m.reserve)))
 	}
+	if was, now := m.defaultChange(); was != now {
+		l = append(l, "  "+stVal.Render(fmt.Sprintf("Default model: %s → %s", sys.OrStr(was, "none"), sys.OrStr(now, "none"))))
+	}
 	if was, now := m.helperChange(); len(l) == 1 && was == now {
 		l = append(l, "  Nothing changes; the models are checked and their settings written again.")
 	}
@@ -1849,20 +1916,7 @@ func (m *menu) updateLines() []string {
 	if len(m.upd) == 0 {
 		l = append(l, "  Installed models: no changed files.")
 	}
-	l = append(l, "")
-	if len(m.cands) > 0 {
-		l = append(l, "  "+stHead.Render("New models from the trusted publishers")+stDim.Render("  (added to the list, not installed)"))
-	} else {
-		l = append(l, "  No new models from the trusted publishers fit this machine.")
-	}
-	for j, c := range m.cands {
-		t := fmt.Sprintf("%-46s %-10s %-12s %4.0f GB", c.Repo, c.Model.Family, c.Variant, c.SizeGB)
-		if c.NeedsNewerLlama {
-			t += stWarn.Render("  needs a newer llama.cpp")
-		}
-		line(len(m.upd)+j, t)
-	}
-	return append(l, "", stDim.Render("  ↑↓ move   space tick   Enter update now (downloads straight away)   Esc back"))
+	return append(l, "", stDim.Render("  ↑↓ move   space tick   Enter update now (downloads straight away)   Esc back to the Update menu"))
 }
 
 func (m *menu) footer() []string {
@@ -1900,6 +1954,9 @@ func (m *menu) footer() []string {
 	if was, now := m.helperChange(); was != now {
 		p = append(p, stVal.Render("helper changed"))
 	}
+	if was, now := m.defaultChange(); was != now {
+		p = append(p, stVal.Render("default changed"))
+	}
 	if len(p) == 0 {
 		f1 += stDim.Render("No pending changes")
 	} else {
@@ -1911,17 +1968,14 @@ func (m *menu) footer() []string {
 	}
 	switch {
 	case m.md == mdInput:
-		label := map[string]string{"ctx": "Context size (tokens, 0 = recommended)", "reserve": "Reserve per disk (GB)", "min": "Smallest size (GB)", "max": "Largest size (GB, 0 = no limit)", "famsearch": "Family search"}[m.inputFor]
+		label := map[string]string{"ctx": "Context size (tokens, 0 = recommended)", "reserve": "Reserve per disk (GB)", "min": "Smallest size (GB)", "max": "Largest size (GB, 0 = no limit)", "famsearch": "Family search", "publisher": "Publisher to add to the safe list (its Hugging Face name, the part before the / of a model)", "hubsearch": "Search (model or publisher name; empty = all)"}[m.inputFor]
 		f2 = stHead.Render(label+": ") + m.input.View() + stDim.Render("   Enter set · Esc cancel")
 	case m.md == mdSearch:
 		f2 = stHead.Render("Search: ") + m.search + stKey.Render("▏") + stDim.Render("   type to narrow the list · Enter keep · Esc clear")
 	case m.busy:
 		f2 = stWarn.Render(m.msg)
 	}
-	k := func(key, t string) string { return stKey.Render(key) + " " + stDim.Render(t) }
-	f3 := strings.Join([]string{k("space", "install"), k("d", "disk"), k("c", "context"), k("h", "helper"), k("r", "reserve"), k("a", "apply"),
-		k("u", "update"), k("e", "eval"), k("p", "perplexity"), k("b", "bench"), k("/", "search"), k("f", "filter"), k("s", "sort"), k("z", "fold"), k("q", "quit"), k("↑↓←→ Tab Enter", "move / change")}, stDim.Render(" · "))
-	return []string{f1, f2, f3}
+	return append([]string{f1, f2}, m.footerKeys()...)
 }
 
 // ---- the help panel -----------------------------------------------------------------------------------------
@@ -1931,8 +1985,18 @@ func (m *menu) helpLines(text string, w, h int) []string {
 	for i := range l {
 		l[i] = " " + l[i]
 	}
-	if len(l) > h {
-		l = append(l[:h-1], stDim.Render(" … (a wider or taller window shows more)"))
+	if len(l) > h { // ? scrolls it (helpTop)
+		m.helpTop = min(m.helpTop, len(l)-h+1)
+		l = l[m.helpTop:]
+		if len(l) > h {
+			more := fmt.Sprintf(" … %d more lines: ? scrolls the help", len(l)-h+1)
+			if m.helpFocus {
+				more = fmt.Sprintf(" … %d more lines (↑↓ scroll, < > page, Esc back)", len(l)-h+1)
+			}
+			l = append(l[:h-1], stKey.Render(more))
+		}
+	} else {
+		m.helpTop = 0
 	}
 	for len(l) < h {
 		l = append(l, "")
@@ -1959,7 +2023,7 @@ func (m *menu) help() (string, string) {
 	case mdApply:
 		return "Help: APPLY", m.helpApply()
 	case mdUpdate:
-		return "Help: UPDATE", m.helpUpdateItem()
+		return m.hubHelp()
 	case mdQuit:
 		return "Help: QUIT", "Apply runs the pending changes. Discard leaves the menu and the config file as they were."
 	case mdEval:
@@ -1996,6 +2060,8 @@ func (m *menu) help() (string, string) {
 		return "Help: " + strings.ToUpper(typeLabel[it.typ]), m.helpType(it)
 	case itFamily:
 		return "Help: FAMILY " + it.fam, m.helpFamily(it)
+	case itFormat:
+		return "Help: " + strings.ToUpper(formatLabel[it.format]), m.helpFormat(it)
 	}
 	return "Help: " + colNames[m.col], m.colHelp(m.rows[it.row])
 }
@@ -2027,7 +2093,7 @@ func (m *menu) helpInst(r config.Model) string {
 	case setBoth:
 		b.WriteString("\n" + stWarn.Render("At this context it needs both GPUs.") + "\n")
 	}
-	b.WriteString("\n" + stKey.Render("space") + " / " + stKey.Render("x") + " / " + stKey.Render("Enter") + " tick or untick.")
+	b.WriteString("\n" + stKey.Render("space") + " / " + stKey.Render("x") + " / " + stKey.Render("Enter") + " cycle: [ ] → [x] install → [D] install and make it the default model (loaded after every Lemonade start; OpenCode and DeepSeek Harness start with it) → [ ] remove. Only one model is the default; speech and other non-chat models go [ ] → [x] → [ ].")
 	return b.String()
 }
 
@@ -2062,6 +2128,9 @@ func (m *menu) helpModel(r config.Model) string {
 			b.WriteString(st.Render(why) + "\n")
 		}
 	}
+	if r.Default {
+		b.WriteString(stOK.Render("[D] Default model: loaded after every Lemonade start (not pinned: another model can replace it); OpenCode (llm-client) and DeepSeek Harness start with it.") + "\n")
+	}
 	if typeOf(r) == "chat" && !r.Helper && !r.Has("vision") {
 		b.WriteString(stDim.Render("No vision: image requests go to the helper (or another vision model) through a Lemonade router, user."+name(r)+"-Vision.") + "\n")
 	}
@@ -2081,7 +2150,9 @@ func (m *menu) helpModel(r config.Model) string {
 		b.WriteString("\n" + hdr("Notes") + "\n" + r.Notes)
 	}
 	if typeOf(r) == "chat" && !pulled(r) {
-		b.WriteString("\n\n" + stKey.Render("h") + " makes this chat model the helper (only one is; h on the helper removes the mark).")
+		b.WriteString("\n\n" + hdr("Helper") + ": a small, fast chat model that runs next to the main model and does the small jobs: OpenCode's chat titles and summaries and its subagent for small tasks, DeepSeek Harness's subagent, and requests with images for main models without vision (when the helper has vision). When it fits next to the main models it stays loaded (pinned), so those jobs never wait for a model swap. Its Lemonade name ends in -Helper so llm-client can find it. " +
+			stKey.Render("h") + " makes this chat model the helper (only one is; h on the helper removes the mark).\n" +
+			hdr("Default") + ": [D] in INST (space or Enter on INST: [ ] → [x] → [D] → [ ]). The default model is loaded after every Lemonade start and is the one OpenCode and DeepSeek Harness start with.")
 	}
 	return b.String()
 }
@@ -2217,9 +2288,6 @@ func (m *menu) helpRank(r config.Model) string {
 		fmt.Fprintf(&b, "Rank %s of %d ranked models, score %s (tested %s).\n", rankStyle(r).Render(r.Rank), n, stVal.Render(fmt.Sprintf("%.1f", r.Eval.Score)), r.Eval.Date)
 		if r.Eval.Quick() {
 			b.WriteString(stWarn.Render("Ranked by a quick eval.") + " Run the full eval for the full measure.\n")
-			if r.Eval.TimedOut {
-				b.WriteString(stWarn.Render("The 2-hour limit stopped it: the tests not run count 0.") + "\n")
-			}
 		}
 		b.WriteString("\n")
 		b.WriteString(evalDetail(*r.Eval))
@@ -2231,7 +2299,12 @@ func (m *menu) helpRank(r config.Model) string {
 		if p.Estimated {
 			est = ", estimated"
 		}
-		fmt.Fprintf(&b, "  HellaSwag %.1f %%, WinoGrande %.1f %% (place %d of %d by their average; %s, %d min%s)\n", p.HellaSwag, p.WinoGrande, place, of, p.Date, p.Minutes, est)
+		if p.Failed() {
+			fmt.Fprintf(&b, "  no score (%s, %d min)\n", p.Date, p.Minutes)
+		} else {
+			fmt.Fprintf(&b, "  HellaSwag %.1f %%, WinoGrande %.1f %% (place %d of %d by their average; %s, %d min%s)\n", p.HellaSwag, p.WinoGrande, place, of, p.Date, p.Minutes, est)
+		}
+		b.WriteString(pplNotes(*p))
 	} else {
 		b.WriteString(stDim.Render("  no result yet") + "\n")
 	}
@@ -2258,6 +2331,17 @@ func evalDetail(e config.EvalResult) string {
 		return fmt.Sprintf("%d of %d found, %d wrong", found, of, wrong)
 	}
 	var b strings.Builder
+	if e.Quick() { // the ledger counts 50, no plan test, the first 3 Go tasks
+		b.WriteString(stWarn.Render("Quick eval:") + " the ledger and the first 3 of the 10 Go tasks, 16k thinking budget, at most 2 hours.\n")
+		fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Ledger"), stVal.Render(fmt.Sprintf("%.1f / 50", lp)), res(e.LedgerFound, config.EvalLedgerErrors, e.LedgerWrong, e.LedgerSkipped), t(e.LedgerMin))
+		fmt.Fprintf(&b, "%s %s\n", hdr("Plan"), stDim.Render("not part of the quick eval"))
+		fmt.Fprintf(&b, "%s %s\n  %d of %d test cases of 3 tasks (%d on the first try)%s\n", hdr("Coding"), stVal.Render(fmt.Sprintf("%.1f / 50", cp)), e.CodingFinal, e.CodingTotal, e.CodingFirst, t(e.CodingMin))
+		if e.TimedOut {
+			b.WriteString(stWarn.Render("The 2-hour limit stopped it: the tests not run count 0.") + "\n")
+		}
+		fmt.Fprintf(&b, "\nTotal eval time %s.\n", stVal.Render(hm(e.Minutes)))
+		return b.String()
+	}
 	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Ledger"), stVal.Render(fmt.Sprintf("%.1f / 25", lp)), res(e.LedgerFound, config.EvalLedgerErrors, e.LedgerWrong, e.LedgerSkipped), t(e.LedgerMin))
 	fmt.Fprintf(&b, "%s %s\n  %s%s\n", hdr("Plan"), stVal.Render(fmt.Sprintf("%.1f / 25", pp)), res(e.PlanFound, config.EvalPlanIssues, e.PlanWrong, e.PlanSkipped), t(e.PlanMin))
 	if e.PlanSkipped == "" && !e.Quick() {
@@ -2274,6 +2358,20 @@ func evalDetail(e config.EvalResult) string {
 func (m *menu) helpType(it item) string {
 	return fmt.Sprintf("%s: %d model(s), %d chosen.\n\nModels are grouped by type, then by family. Lemonade keeps one model loaded per type.\n\n%s / %s or %s / %s fold and open; %s folds or opens every family.",
 		hdr(typeLabel[it.typ]), it.count, it.installed, stKey.Render("Enter"), stKey.Render("space"), stKey.Render("←"), stKey.Render("→"), stKey.Render("z"))
+}
+
+// formatHelp says how the models of a format group are run.
+var formatHelp = map[string]string{
+	"gguf":     "GGUF files run by llama.cpp (built on this machine, ROCm or Vulkan). The tool downloads the files itself and registers them with Lemonade.",
+	"vllm":     "Hugging Face models in their own format (FP16, FP8, AWQ) run by Lemonade's vLLM backend (vllm:rocm). Lemonade downloads them. Needs vLLM turned on in setup (Optional).",
+	"npu":      "Small models run on the NPU by Lemonade's FastFlowLM backend (flm:npu). Lemonade downloads them. Needs the NPU turned on in setup (Optional).",
+	"lemonade": "Models Lemonade downloads and runs with its own backends (whisper.cpp for speech to text, Kokoro for voice).",
+}
+
+func (m *menu) helpFormat(it item) string {
+	return fmt.Sprintf("%s · %s: %d model(s), %d chosen.\n\n%s\n\n%s / %s or %s / %s fold and open the group.",
+		hdr(it.fam), hdr(formatLabel[it.format]), it.count, it.installed, formatHelp[it.format],
+		stKey.Render("Enter"), stKey.Render("space"), stKey.Render("←"), stKey.Render("→"))
 }
 
 func (m *menu) helpFamily(it item) string {
@@ -2306,11 +2404,7 @@ func (m *menu) helpApply() string {
 }
 
 func (m *menu) helpUpdateButton() string {
-	pubs := strings.Join(m.e.O.TrustedPublishers, ", ")
-	if pubs == "" {
-		pubs = "any account"
-	}
-	return "Update: checks Hugging Face and shows\n  • installed models whose files changed (ticked)\n  • new models from the trusted publishers that fit this machine (not ticked)\n\nEnter on that screen runs it straight away: the changed files are downloaded (a file is replaced only when its new copy is complete) and the model is registered again; ticked new models are added to the list, not installed.\n\nTrusted publishers: " + stVal.Render(pubs) + " (trusted_publishers in the config file).\n\nA model that the installed llama.cpp cannot load is marked; build a newer one with: sudo llm-provision update --only llamacpp"
+	return "Update: the installed models whose files changed on Hugging Face (they are updated when you confirm), and new models from Hugging Face by kind: llama.cpp (GGUF), vLLM, speech to text, voice. Each list shows the most downloaded models that fit this machine, with their publishers; a model you choose is added to this menu (not installed). The publisher safe list is set there too.\n\nA model the installed llama.cpp cannot load is marked; build a newer llama.cpp with Update in sudo llm-provision setup."
 }
 
 func (m *menu) helpUpdateItem() string {
@@ -2321,26 +2415,7 @@ func (m *menu) helpUpdateItem() string {
 		}
 		return fmt.Sprintf("%s\n\n%d of its %d files changed on Hugging Face since the download (%.1f GB). Update downloads only those files and registers the model again.", hdr(c.Model.ID), c.Files, c.Of, c.GB)
 	}
-	j := m.updCur - len(m.upd)
-	if j < 0 || j >= len(m.cands) {
-		return ""
-	}
-	c := m.cands[j]
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n%s\n\nFamily %s · %s · %.0f GB · memory about %d GiB · context up to %s\n", hdr(c.Repo), c.Model.Description, stVal.Render(c.Model.Family), c.Variant, c.SizeGB, c.Model.RAMGiB, ctxStr(c.Model.NativeCtx))
-	if c.Model.Sampling != nil {
-		b.WriteString("\nSampling: " + stVal.Render(c.Model.Sampling.Args()) + stDim.Render(" ("+c.Model.Sampling.Source+")") + "\n")
-	} else {
-		b.WriteString("\n" + stDim.Render("No sampling settings in the file: read them on the model card.") + "\n")
-	}
-	if c.Eval != "" {
-		b.WriteString(c.Eval + "\n")
-	}
-	if c.NeedsNewerLlama {
-		b.WriteString("\n" + stWarn.Render("NEEDS a newer llama.cpp (architecture "+c.Arch+"): run Update in sudo llm-provision setup") + "\n")
-	}
-	b.WriteString(stDim.Render("\nNot tested on this machine; it has no rank and no measured speed."))
-	return b.String()
+	return ""
 }
 
 func (m *menu) helpFilter() string {
@@ -2373,38 +2448,18 @@ func (m *menu) helpFilter() string {
 // the changed files of installed models are downloaded. The menu's own pending choices are not saved here.
 func (m *menu) runUpdate() {
 	e := m.e
-	var add, refresh []config.Model
+	var refresh []config.Model
 	for i, c := range m.upd {
 		if m.updSel[i] && !c.Unknown {
 			refresh = append(refresh, c.Model)
 		}
-	}
-	for j, c := range m.cands {
-		if m.updSel[len(m.upd)+j] {
-			add = append(add, c.Model)
-		}
-	}
-	if len(add) > 0 {
-		e.O.ModelCatalog = append(e.O.ModelCatalog, add...)
-		config.Save(e.O)
-		config.LoadCatalog(e.O)
-		for _, a := range add {
-			for _, c := range e.O.Catalog {
-				if c.ID == a.ID {
-					m.rows = append(m.rows, c)
-					m.orig[c.ID] = c
-					m.fold[famKey(typeOf(c), famOf(c))] = false
-				}
-			}
-		}
-		fmt.Printf("  %d new model(s) added to the catalog (not installed).\n", len(add))
 	}
 	if len(refresh) > 0 {
 		if n := UpdateModels(e, refresh); n > 0 {
 			sys.Warn("%d model(s) failed to update", n)
 		}
 	}
-	m.upd, m.cands, m.updSel, m.md = nil, nil, map[int]bool{}, mdNone
+	m.upd, m.updSel, m.md = nil, map[int]bool{}, mdNone
 	m.weigh()
 	m.rebuild()
 }

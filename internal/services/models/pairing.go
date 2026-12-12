@@ -44,6 +44,9 @@ func backendMissing(e *env.Env, m config.Model) string {
 // lemonadeID is the model's id in Lemonade: user.<name> for the models this tool registers, the registry name for
 // pulled ones.
 func lemonadeID(m config.Model) string {
+	if pulled(m) && m.PullRepo != "" {
+		return "user." + m.Pull
+	}
 	if pulled(m) {
 		return m.Pull
 	}
@@ -55,12 +58,16 @@ func LemonadeID(m config.Model) string { return lemonadeID(m) }
 
 // pullModel lets Lemonade download a registry model; the state file records it on the system disk without files.
 func pullModel(e *env.Env, m config.Model) error {
+	args := []string{"pull", m.Pull}
+	if m.PullRepo != "" { // a Hugging Face repo: registered as user.<name> with the backend that runs it
+		args = []string{"pull", lemonadeID(m), "--checkpoint", "main", m.PullRepo, "--recipe", m.Recipe}
+	}
 	if e.O.DryRun {
-		sys.Dry("lemonade pull %s", m.Pull)
+		sys.Dry("lemonade %s", strings.Join(args, " "))
 		return nil
 	}
-	if err := lemonade.CLI("pull", m.Pull); err != nil {
-		return fmt.Errorf("lemonade pull %s: %v", m.Pull, err)
+	if err := lemonade.CLI(args...); err != nil {
+		return fmt.Errorf("lemonade %s: %v", strings.Join(args, " "), err)
 	}
 	record(m.ID, "system", nil)
 	return nil
@@ -69,9 +76,9 @@ func pullModel(e *env.Env, m config.Model) error {
 // removePulled deletes a registry model from Lemonade.
 func removePulled(e *env.Env, m config.Model) {
 	if e.O.DryRun {
-		sys.Dry("lemonade delete %s", m.Pull)
-	} else if err := lemonade.CLI("delete", m.Pull); err != nil {
-		sys.Warn("[%s] Lemonade did not delete %s (%v)", m.ID, m.Pull, err)
+		sys.Dry("lemonade delete %s", lemonadeID(m))
+	} else if err := lemonade.CLI("delete", lemonadeID(m)); err != nil {
+		sys.Warn("[%s] Lemonade did not delete %s (%v)", m.ID, lemonadeID(m), err)
 	}
 	if !e.O.DryRun {
 		forget(m.ID)
@@ -89,6 +96,21 @@ func selectedModels(e *env.Env) []config.Model {
 }
 
 // helperOf is the selected helper model (the first one marked helper).
+// defaultOf is the default chat model of a list.
+func defaultOf(list []config.Model) (config.Model, bool) {
+	for _, m := range list {
+		if m.Default {
+			return m, true
+		}
+	}
+	return config.Model{}, false
+}
+
+// startLoads: after a lemond start there is a helper to pin or a default model to load.
+func startLoads() bool {
+	return sys.StateGet("helper_pin") != "" || sys.StateGet("default_model") != ""
+}
+
 func helperOf(list []config.Model) (config.Model, bool) {
 	for _, m := range list {
 		if m.Helper {
@@ -292,10 +314,11 @@ func helperLine(e *env.Env, list []config.Model) string {
 
 // AgentModel is one installed chat model as the agent tools (dsh) list it.
 type AgentModel struct {
-	ID     string // Lemonade id (user.<name>, or the router user.<name>-Vision)
-	Vision bool   // accepts images (natively, or through the router)
-	Ctx    int    // context in tokens
-	Helper bool
+	ID      string // Lemonade id (user.<name>, or the router user.<name>-Vision)
+	Vision  bool   // accepts images (natively, or through the router)
+	Ctx     int    // context in tokens
+	Helper  bool
+	Default bool // the default chat model (listed first)
 }
 
 // AgentModels lists the installed chat models (state file) and the registered routers.
@@ -311,7 +334,7 @@ func AgentModels(e *env.Env) []AgentModel {
 			continue
 		}
 		ctx := modelOpts(e, m).Ctx
-		out = append(out, AgentModel{ID: lemonadeID(m), Vision: m.Has("vision"), Ctx: ctx, Helper: m.Helper})
+		out = append(out, AgentModel{ID: lemonadeID(m), Vision: m.Has("vision"), Ctx: ctx, Helper: m.Helper, Default: m.Default})
 		if routerOf[routerName(m)] {
 			out = append(out, AgentModel{ID: routerName(m), Vision: true, Ctx: ctx})
 		}
@@ -379,7 +402,8 @@ func MainFile(m config.Model) string {
 	return ""
 }
 
-// HelperUnit loads the helper model pinned after every start of lemond: Lemonade forgets a pin when it restarts.
+// HelperUnit loads the helper model pinned, and the default model (not pinned), after every start of lemond:
+// Lemonade forgets a pin when it restarts and loads no model by itself.
 // With the helper pinned and max_loaded_models 2, the helper keeps one slot and the main models share the other, so
 // two main models never load together.
 const HelperUnit = "llm-helper.service"
@@ -387,21 +411,26 @@ const HelperUnit = "llm-helper.service"
 // setHelperPin records the model to pin (state helper_pin, "" = none) and writes the unit. Only a helper that fits
 // next to every selected main model (pairing 2) is pinned; otherwise nothing is.
 func setHelperPin(e *env.Env, list []config.Model, n int) {
-	id := ""
+	id, def := "", ""
 	if h, ok := helperOf(list); ok && n == 2 {
 		id = lemonadeID(h)
+	}
+	if d, ok := defaultOf(list); ok && !d.Helper {
+		def = lemonadeID(d)
 	}
 	if e.O.DryRun {
 		if id != "" {
 			sys.Dry("pin the helper %s in Lemonade after every lemond start (%s)", id, HelperUnit)
-		} else {
-			sys.Dry("no helper to pin (%s does nothing)", HelperUnit)
+		}
+		if def != "" {
+			sys.Dry("load the default model %s after every lemond start (%s)", def, HelperUnit)
 		}
 		return
 	}
 	sys.StateSet("helper_pin", id)
+	sys.StateSet("default_model", def)
 	sys.WriteFile("/etc/systemd/system/"+HelperUnit, fmt.Sprintf(`[Unit]
-Description=Load the helper model pinned in Lemonade (llm-provision; state key helper_pin)
+Description=Load the helper model pinned and the default model in Lemonade (llm-provision; state keys helper_pin, default_model)
 After=lemond.service
 BindsTo=lemond.service
 PartOf=lemond.service
@@ -422,17 +451,29 @@ WantedBy=lemond.service
 // PinHelper loads the recorded helper pinned (the start command of llm-helper.service; eval calls it again after
 // llama-perplexity, which unloads every model). No recorded helper: nothing to do.
 func PinHelper(e *env.Env) error {
-	id := sys.StateGet("helper_pin")
-	if id == "" {
+	id, def := sys.StateGet("helper_pin"), sys.StateGet("default_model")
+	if id == "" && def == "" {
 		return nil
 	}
 	if !lemonade.WaitReady(e) {
 		return fmt.Errorf("Lemonade does not answer")
 	}
-	out, err := lemonade.PostWait(e, "/api/v1/load", map[string]any{"model_name": id, "pinned": true}, 10*time.Minute)
-	if err != nil {
-		return fmt.Errorf("load %s pinned: %v: %s", id, err, sys.FirstLines(string(out), 3))
+	if id != "" {
+		out, err := lemonade.PostWait(e, "/api/v1/load", map[string]any{"model_name": id, "pinned": true}, 10*time.Minute)
+		if err != nil {
+			return fmt.Errorf("load %s pinned: %v: %s", id, err, sys.FirstLines(string(out), 3))
+		}
+		fmt.Println("helper " + id + " loaded and pinned")
 	}
-	fmt.Println("helper " + id + " loaded and pinned")
+	if def != "" { // not pinned: a request for another chat model can replace it
+		out, err := lemonade.PostWait(e, "/api/v1/load", map[string]any{"model_name": def}, 20*time.Minute)
+		if err != nil {
+			return fmt.Errorf("load the default model %s: %v: %s", def, err, sys.FirstLines(string(out), 3))
+		}
+		fmt.Println("default model " + def + " loaded")
+	}
 	return nil
 }
+
+// DefaultModel is the Lemonade id of the default chat model this server loads after every start ("" = none).
+func DefaultModel() string { return sys.StateGet("default_model") }

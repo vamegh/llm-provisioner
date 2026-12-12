@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 )
 
 const (
@@ -127,7 +126,7 @@ func backup(e *env.Env, f string) {
 		sys.Dry("backup %s", f)
 		return
 	}
-	_ = sys.CopyFile(f, f+".bak-llmprov-"+time.Now().Format("20060102150405"))
+	sys.Backup(f)
 }
 
 func writeRaw(e *env.Env, f, content string) {

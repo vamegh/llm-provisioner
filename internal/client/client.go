@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -17,9 +18,6 @@ import (
 
 //go:embed AGENTS.md
 var agentsMD string
-
-// preferredDefault is the default model when the server has it.
-const preferredDefault = "Qwen3.8-Flash-Next-GGUF-UD-Q4_K_XL"
 
 // ManModel is one model written into the OpenCode configuration.
 type ManModel struct {
@@ -36,7 +34,7 @@ type ManModel struct {
 // Options are the llm-client settings (command-line flags).
 type Options struct {
 	URL       string // Lemonade address, http://host:13305 (or with /api/v1)
-	Default   string // default model id (default: Qwen3.8-Flash-Next Q4_K_XL, else the first installed model that is not uncensored)
+	Default   string // default model id (default: the server's default model, else the first installed model that is not uncensored)
 	APIKey    string // Lemonade API key ("" = ask, "none" = no key)
 	NoInstall bool   // only write the configuration
 	DryRun    bool
@@ -119,6 +117,36 @@ func fetchModels(base, key string) ([]apiModel, error) {
 	return r.Data, nil
 }
 
+// serverDefault is the server's default model: the chat model Lemonade has loaded without a pin (llm-provision
+// loads its default model that way after every start; the helper is the pinned one). "" = none is loaded.
+func serverDefault(base, key string, mods []ManModel) string {
+	h := map[string]string{}
+	if key != "" {
+		h["Authorization"] = "Bearer " + key
+	}
+	b, err := sys.HTTPGet(base+"/health", h)
+	if err != nil {
+		return ""
+	}
+	var r struct {
+		Loaded []struct {
+			Model  string `json:"model_name"`
+			Pinned bool   `json:"pinned"`
+		} `json:"all_models_loaded"`
+	}
+	if json.Unmarshal(b, &r) != nil {
+		return ""
+	}
+	for _, l := range r.Loaded {
+		for _, m := range mods {
+			if !l.Pinned && !m.Helper && !m.Router && (l.Model == m.ID || "user."+l.Model == m.ID) {
+				return m.ID
+			}
+		}
+	}
+	return ""
+}
+
 // Run installs OpenCode (unless NoInstall) and writes its configuration for the server.
 func Run(o *Options) {
 	if os.Geteuid() == 0 {
@@ -163,10 +191,8 @@ func Run(o *Options) {
 	}
 	def := o.Default
 	if def == "" {
-		for _, m := range mods {
-			if m.Name == preferredDefault {
-				def = m.ID
-			}
+		if def = serverDefault(url, key, mods); def != "" {
+			sys.Info("default model: %s (the server's default model)", def)
 		}
 	}
 	if def == "" {
@@ -270,12 +296,36 @@ func clientWrite(o *Options, path, content string, mode os.FileMode) {
 			sys.Die("cannot back up %s: %v", path, err)
 		}
 		sys.Info("backup: %s", bk)
+		trimBackups(path)
 	}
 	if err := os.WriteFile(path, []byte(content), mode); err != nil {
 		sys.Die("cannot write %s: %v", path, err)
 	}
 	_ = os.Chmod(path, mode)
 	sys.OK("wrote %s", path)
+}
+
+// clientBackupRe matches the names of the backups llm-client makes (<file>.bak-YYYYMMDD-HHMMSS), not copies made
+// by hand.
+var clientBackupRe = regexp.MustCompile(`\.bak-\d{8}-\d{6}$`)
+
+// trimBackups deletes the older backups llm-client made of a file beyond sys.KeepBackups (the newest are kept).
+func trimBackups(path string) {
+	l, _ := filepath.Glob(path + ".bak-*")
+	var ours []string
+	for _, f := range l {
+		if clientBackupRe.MatchString(strings.TrimPrefix(f, path)) {
+			ours = append(ours, f)
+		}
+	}
+	sort.Strings(ours)
+	for len(ours) > sys.KeepBackups {
+		if err := os.Remove(ours[0]); err != nil {
+			sys.Warn("cannot delete the old backup %s: %v", ours[0], err)
+			return
+		}
+		ours = ours[1:]
+	}
 }
 
 func installOpenCode(o *Options, home string) {

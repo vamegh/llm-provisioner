@@ -155,25 +155,33 @@ func RunPerplexity(e *env.Env, ids []string, test string) {
 		_, _ = lemonade.Post(e, "/api/v1/unload", map[string]any{})
 		t0 := time.Now()
 		r := config.PerplexityResult{Date: time.Now().Format("2006-01-02")}
-		got := false
-		if old := m.Perplexity; old != nil && len(kinds) == 1 { // keep the score of the test not run now
+		var notes []string
+		if old := m.Perplexity; old != nil && len(kinds) == 1 { // keep the score (or failure) of the test not run now
 			r.HellaSwag, r.WinoGrande = old.HellaSwag, old.WinoGrande
+			for _, k := range []string{"hellaswag", "winogrande"} {
+				if n := old.Note(k); n != "" && !sys.ContainsStr(kinds, k) {
+					notes = append(notes, k+": "+n)
+				}
+			}
 		}
+		ran := false
 		for _, k := range []struct{ kind, url string }{{"hellaswag", hellaswagURL}, {"winogrande", winograndeURL}} {
 			if !sys.ContainsStr(kinds, k.kind) {
 				continue
 			}
+			ran = true
 			data, err := dataFile(filepath.Join(Dir, "data"), k.url)
 			if err != nil {
 				sys.Warn("[%s] %s data: %v", m.ID, k.kind, err)
+				notes = append(notes, k.kind+": data file: "+oneLine(err.Error()))
 				continue
 			}
 			v, out, err := perplexity(bin, gguf, o.Device, o.Args, data, k.kind)
 			if err != nil {
 				sys.Warn("[%s] %v: %s", m.ID, err, errorLines(out))
+				notes = append(notes, k.kind+": "+failReason(out, err))
 				continue
 			}
-			got = true
 			if k.kind == "hellaswag" {
 				r.HellaSwag = v
 			} else {
@@ -182,11 +190,38 @@ func RunPerplexity(e *env.Env, ids []string, test string) {
 			fmt.Printf("    %-14s %.2f\n", k.kind, v)
 		}
 		r.Minutes = int(time.Since(t0).Minutes() + 0.5)
-		if !got {
-			sys.Warn("[%s] no llama-perplexity result (not saved)", m.ID)
+		r.Notes = strings.Join(notes, "\n")
+		if !ran {
 			continue
 		}
 		config.SavePerplexity(e.O, m.ID, r)
-		sys.OK("[%s] HellaSwag %.1f, WinoGrande %.1f (%d min)", m.ID, r.HellaSwag, r.WinoGrande, r.Minutes)
+		if r.Failed() {
+			sys.Warn("[%s] no llama-perplexity score; the reason is saved in the config file (perplexity: notes)", m.ID)
+		} else {
+			sys.OK("[%s] HellaSwag %.1f, WinoGrande %.1f (%d min)", m.ID, r.HellaSwag, r.WinoGrande, r.Minutes)
+		}
 	}
+}
+
+// buildDirRe is the temporary llama.cpp build folder in source paths of assert messages.
+var buildDirRe = regexp.MustCompile(`\S*/llama\.cpp/`)
+
+// failReason is a one-line reason for a failed llama-perplexity run: its first error or assert line (without the
+// build folder), else the exit error.
+func failReason(out string, err error) string {
+	for _, x := range strings.Split(out, "\n") {
+		if errLineRe.MatchString(x) && !strings.HasPrefix(strings.TrimSpace(x), "#") {
+			return oneLine(buildDirRe.ReplaceAllString(strings.TrimSpace(x), ""))
+		}
+	}
+	return oneLine(err.Error())
+}
+
+// oneLine keeps a note short: the first line, at most 300 characters.
+func oneLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if len(s) > 300 {
+		s = s[:300] + "..."
+	}
+	return s
 }

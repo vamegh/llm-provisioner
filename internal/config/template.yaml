@@ -168,8 +168,10 @@ dsh_port: 3080
 # are always included.
 ssh_users: ""
 
-# Hugging Face accounts the update check (sudo llm-provision models --update, or u in the menu) searches
-# for new GGUF models. An empty list [] allows every account.
+# The publisher safe list: the Hugging Face accounts the update check (u in the models menu, or
+# sudo llm-provision models --update) shows new models from. publisher_safe_list: false shows every
+# account. Both can be changed in the models menu (Update).
+publisher_safe_list: true
 trusted_publishers:
   - unsloth
   - ISTA-DASLab
@@ -225,6 +227,8 @@ trusted_publishers:
 #                   A chat model without vision gets image requests routed to a vision model (Lemonade router).
 #   helper          true = the small helper model (OpenCode / dsh subagent, titles and summaries); only one
 #                   model can be the helper (h in the models menu). Its Lemonade name ends in -Helper.
+#   default         true = the default chat model: loaded after every Lemonade start, and the model OpenCode
+#                   (llm-client) and DeepSeek Harness start with; only one (m in the models menu).
 #   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
 #                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
 #   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
@@ -234,6 +238,7 @@ trusted_publishers:
 model_catalog:
   - id: flashnext-q4kxl
     description: 'Qwen3.8-Flash-Next Q4_K_XL: strong all-round model (MoE, vision, tools)'
+    default: true
     type: chat
     family: Qwen
     install: true
@@ -259,7 +264,7 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
-    rank: "5"
+    rank: "6"
     eval:
       date: "2026-12-06"
       score: 90.5
@@ -328,7 +333,7 @@ model_catalog:
     options:
       ctx: 262144
       backend: rocm
-    rank: "3"
+    rank: "4"
     eval:
       date: "2026-12-06"
       score: 93.8
@@ -384,7 +389,7 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
-    rank: "1"
+    rank: "2"
     eval:
       date: "2026-12-06"
       score: 94.5
@@ -400,6 +405,15 @@ model_catalog:
       ledger_min: 12
       plan_min: 11
       coding_min: 7
+    bench:
+      date: "2026-12-10"
+      device: Vulkan0
+      rocm_pp: 1170.165967
+      rocm_tg: 40.858214
+      vulkan_pp: 1251.17614
+      vulkan_tg: 45.541828
+      fastest: vulkan
+      minutes: 1
   - id: qwen4-35b-q8
     description: 'Qwen4-35B-A3B Q8_K_XL: near-lossless build of Qwen4-35B (MoE 3B active, 1M ctx, vision, MTP)'
     type: chat
@@ -434,6 +448,31 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
+    bench:
+      date: "2026-12-12"
+      device: Vulkan0
+      vulkan_pp: 692.439175
+      vulkan_tg: 30.217776
+      fastest: rocm
+      minutes: 1
+      rocm_pp: 1112.831246
+      rocm_tg: 27.608118
+    rank: "1"
+    eval:
+      date: "2026-12-12"
+      score: 95.6
+      ledger_found: 20
+      ledger_wrong: 0
+      plan_found: 30
+      plan_wrong: 4
+      coding_first: 145
+      coding_final: 145
+      coding_total: 145
+      minutes: 51
+      ledger_min: 21
+      coding_min: 13
+      plan_bonus: [P39, P45, P47, P48]
+      plan_min: 17
   - id: gpt-oss-20b
     description: 'gpt-oss-20b: very fast small model for quick tasks (~80 t/s)'
     type: chat
@@ -456,7 +495,7 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
-    rank: "11"
+    rank: "12"
     eval:
       date: "2026-12-06"
       score: 49
@@ -502,7 +541,7 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
-    rank: "2"
+    rank: "3"
     eval:
       date: "2026-12-07"
       score: 94.2
@@ -548,7 +587,7 @@ model_catalog:
     options:
       ctx: 262144
       backend: vulkan
-    rank: "6"
+    rank: "7"
     eval:
       date: "2026-12-07"
       score: 86.8
@@ -593,7 +632,7 @@ model_catalog:
     options:
       ctx: 131072
       backend: vulkan
-    rank: "9"
+    rank: "10"
     eval:
       date: "2026-12-07"
       score: 51.8
@@ -653,7 +692,7 @@ model_catalog:
       ctx: 1048576
       backend: vulkan
       args: -lm mmap
-    rank: "13"
+    rank: "14"
     eval:
       date: "2026-12-08"
       score: 42.6
@@ -693,7 +732,7 @@ model_catalog:
     options:
       ctx: 1048576
       backend: vulkan
-    rank: "12"
+    rank: "13"
     eval:
       date: "2026-12-08"
       score: 43.8
@@ -781,7 +820,7 @@ model_catalog:
     options:
       ctx: 524288
       backend: rocm
-    rank: "8"
+    rank: "9"
     eval:
       date: "2026-12-08"
       score: 80.4
@@ -857,7 +896,7 @@ model_catalog:
       ctx: 65536
       backend: vulkan
       args: -lm mmap
-    rank: "10"
+    rank: "11"
     eval:
       date: "2026-12-08"
       score: 50
@@ -976,7 +1015,7 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
-    rank: "4"
+    rank: "5"
     eval:
       date: "2026-12-09"
       score: 91.9
@@ -1061,7 +1100,7 @@ model_catalog:
     options:
       ctx: 262144
       backend: rocm
-    rank: "7"
+    rank: "8"
     eval:
       date: "2026-12-09"
       score: 86
@@ -1107,7 +1146,7 @@ model_catalog:
       ctx: 32768
       backend: vulkan
       args: --reasoning off --spec-type draft-mtp
-    rank: "14"
+    rank: "15"
     eval:
       date: "2026-12-09"
       score: 23.1

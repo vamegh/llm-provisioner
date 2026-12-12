@@ -113,6 +113,12 @@ func sortedNodes(n []string) []string {
 	return out
 }
 
+// Unit and EnvFile are ComfyUI's systemd unit and the GPU choice gpu-order writes for it (for verify).
+const (
+	Unit    = comfyUnit
+	EnvFile = comfyEnv
+)
+
 // EnvLines is written at boot by `llm-provision gpu-order`.
 func EnvLines(e *env.Env) []string {
 	idx, _ := HIPIndex(e)

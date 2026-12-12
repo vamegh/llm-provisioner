@@ -274,7 +274,7 @@ func appendFstab(e *env.Env, line string) {
 		sys.Dry("add to /etc/fstab: %s", line)
 		return
 	}
-	_ = sys.CopyFile("/etc/fstab", "/etc/fstab.bak-llmprov-"+sys.NowStamp())
+	sys.Backup("/etc/fstab")
 	f, err := os.OpenFile("/etc/fstab", os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
 		sys.Die("cannot write /etc/fstab: %v", err)

@@ -107,27 +107,33 @@ optional parts.
 ![The models menu](docs/images/models-menu.gif)
 
 `sudo llm-provision models` shows the free space per disk and the GPU memory at the top, the models on the left
-(grouped by type and family), and help for the focused field on the right.
+(grouped by type, family and how they run: llama.cpp (GGUF), vLLM, NPU or Lemonade's own backends; every group
+folds), and help for the focused field on the right.
 
 | Key | Action |
 |---|---|
 | ↑ ↓, PgUp PgDn | move between models and headings |
 | ← →, Tab | move between the fields of a row and the buttons; on a heading, fold or open it |
-| space / x / Enter | install or remove the model (Enter changes the focused field) |
+| space / x / Enter | on INST: `[ ]` → `[x]` install → `[D]` install and make it the default model → `[ ]` remove (Enter changes the focused field) |
 | d | move the model to the other disk |
 | c | context size: recommended, tested, the largest on one GPU or on both GPUs, the model's maximum, or a number |
-| h | make the chat model under the cursor the helper |
+| h | make the chat model under the cursor the helper (below) |
 | e | the eval screen (ranking), for several models |
 | p | the perplexity screen, for several models |
 | b | the benchmark screen (ROCm against Vulkan), for several models |
 | r | the space kept free on each disk |
 | a | apply: shows every download, move, deletion and settings change (context, backend, sampling), then does them |
-| u | update: installed models whose files changed on Hugging Face, and new models from trusted publishers |
+| u | the Update menu: update installed models, browse Hugging Face for new ones, the publisher safe list (below) |
 | / | search |
 | f | filter: installed or not, where it fits, size, type, family, abliterated builds |
 | s | sort: catalog order, rank, size, memory, speed, name |
 | z | fold or open every family |
 | q | quit (asks when changes are not applied) |
+| F1 | every key of the screen you are on |
+| ? | move into the help panel to scroll a long help text (↑↓, `<` `>` page, Esc back) |
+
+The footer shows the keys of the screen you are on. The default model (`[D]`) is loaded after every Lemonade
+start (not pinned) and is the model OpenCode and DeepSeek Harness start with.
 
 Columns: INST, MODEL, DISK, SIZE, RAM (memory at the chosen context: green fits the iGPU, yellow needs both GPUs,
 red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter on these
@@ -138,10 +144,38 @@ fields opens a small menu:
 | SAMP | `def` = the maker's sampling, `own` = you changed a value | change temperature, top-p, top-k, min-p, repeat or presence penalty (empty = the maker's value), or reset all; the help shows the maker's value, yours, the one in use and where the recommendation comes from |
 | BENCH | writing speed in tokens/s on the backend in use, `R` ROCm or `V` Vulkan (grey: not measured here) | run the benchmark; choose the backend (default: the fastest measured) |
 | EVAL | the rank; `q` = ranked by a quick eval | run the full or the quick eval |
-| PPL | the average llama-perplexity score | run HellaSwag, WinoGrande or both |
+| PPL | the average llama-perplexity score; `failed` when the tests failed (the help shows why) | run HellaSwag, WinoGrande or both |
 
 In the test screens (`e`, `p`, `b`) `a` ticks every model the list shows (search or filter first to narrow it), `n`
 none, `t` switches between the full and the quick eval or the perplexity tests. One test runs at a time.
+
+### The Update menu
+
+![The Update menu](docs/images/update-menu.gif)
+
+`u` opens it. Its first screen has:
+
+- **Update installed models:** the installed models whose files changed on Hugging Face (ticked); Enter downloads
+  the changed files and registers the models again.
+- **New models by kind:** llama.cpp (GGUF), vLLM, speech to text (whisper.cpp files), voice (Kokoro). Each lists
+  the most downloaded models that fit this machine, 100 per page (`<` `>` change the page), up to 1,000. The repos
+  of the model's maker (★: the account that published the original model, or Hugging Face and ggml-org) come
+  first. ← → move between the fields of a row: Enter on DOWNLOADS, SIZE or UPDATED sorts one way, the other way,
+  then back to the default order; Enter on PUBLISHER shows only that publisher's models (Enter again goes
+  back); `/` searches. `p` shows the top 100 publishers of the kind.
+- **Enter on the checkbox or on MODEL** reads its files and model card: every build that fits this machine with its
+  size, and the start of its card. Builds in subfolders are named by their path, for example
+  `unsloth/UD-Q4_K_XL`. Enter on a build ticks it (`[x]`; several builds of one model can be ticked, for example
+  Q4_K_M and Q8_0); the ticked builds are added to the models menu (not installed) when you leave the Update menu.
+- **`[+]`** marks a model that already has a build in the models menu. It stays in the list, so you can add another
+  build of it; its builds show `[+] ... in the models menu as <id>` and cannot be added twice.
+- **The safe list:** on, new models come only from its ticked publishers; off, from every publisher. Its screen
+  lists every publisher on it, ticked or not (space ticks or unticks); the empty line at the bottom adds one by
+  its Hugging Face name. Saved in the config file (`publisher_safe_list`, `trusted_publishers`,
+  `other_publishers`).
+
+vLLM, speech-to-text and voice models are downloaded and run by Lemonade itself; vLLM models need vLLM turned on
+in setup.
 
 The tool downloads each model itself from Hugging Face (resumable; set `HF_TOKEN` for gated models) into
 `<disk>/models` and registers it with Lemonade. It picks the smallest set of GPUs that holds the chosen context.
@@ -195,12 +229,15 @@ backend unless you chose one under BENCH; Lemonade gets the new setting straight
 `p` (or `sudo llm-provision perplexity`) runs llama.cpp's llama-perplexity tool: HellaSwag (common-sense sentence
 endings) and WinoGrande (pronoun resolution), 400 tasks each, or one of them (`--test=`). These scores are shown
 for information and do not count for the rank: they are useful to compare quantizations of the same model, much
-less so between model families.
+less so between model families. When a test fails, its reason is saved with the result and shown in the PPL help.
+Models with the `qwen4exp` architecture (Qwen4-35B-A3B, Qwen3.8-Flash-Next) cannot run these two tests:
+llama.cpp stops with an assert because their n-gram embeddings do not support the prompt start the tests share
+between the answers ([llama.cpp#27780](https://github.com/ggml-org/llama.cpp/issues/27780)).
 
 ## Using the server
 
 - **OpenCode:** `llm-client --url http://<server>:13305` installs OpenCode if needed and writes its configuration
-  for the server's models, the helper agents and Lemonade's MCP server (`~/.config/opencode/`, the old files are
+  for the server's models (the server's default model is OpenCode's default; `--default MODEL` chooses another), the helper agents and Lemonade's MCP server (`~/.config/opencode/`, the old files are
   backed up). Run it again after you change the models.
 - **Any OpenAI-compatible client:** `http://<server>:13305/api/v1` with the key from `sudo llm-provision key`.
 - **DeepSeek Harness** (optional): a coding agent with a web UI at `http://<server>:3080`, using the server's models
@@ -253,7 +290,8 @@ sudo llm-provision models --update [--dry-run]   # download changed model files
 | `/etc/modprobe.d/90-llm-provisioner.conf` | the GPU memory settings |
 | `/var/log/llm-provisioner.log` | a log of every change the tool made |
 
-Services: `lemond` (Lemonade), `llm-gpu-order` (orders the GPUs at boot), `llm-helper` (loads the helper pinned), and
+Services: `lemond` (Lemonade), `llm-gpu-order` (orders the GPUs at boot for Vulkan and ROCm as `gpu_first` says,
+by default the iGPU first; it waits up to 10 s for every GPU to appear), `llm-helper` (loads the helper pinned and the default model), and
 when turned on `llm-dsh`, `comfyui`, `llm-provisioner-firewall`, `earlyoom`.
 
 ## Building

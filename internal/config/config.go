@@ -41,20 +41,22 @@ type Settings struct {
 	BuildJobs         string   `json:"build_jobs" yaml:"build_jobs"` // auto | N
 	EarlyOOM          bool     `json:"earlyoom" yaml:"earlyoom"`
 	Zram              bool     `json:"zram" yaml:"zram"`
-	LANCIDR           string   `json:"lan_cidr" yaml:"lan_cidr"`                       // auto | comma list
-	SSHUsers          string   `json:"ssh_users" yaml:"ssh_users"`                     // extra users for ssh hardening
-	Firewall          bool     `json:"firewall" yaml:"firewall"`                       // nftables: only the LAN reaches ssh and the API
-	SSHHarden         bool     `json:"ssh_harden" yaml:"ssh_harden"`                   // key-only ssh, no root, new port, AllowUsers
-	GPUFirst          string   `json:"gpu_first" yaml:"gpu_first"`                     // igpu | egpu: device 0 when an external GPU is present
-	IGPUIDs           string   `json:"igpu_ids" yaml:"igpu_ids"`                       // PCI device ids (vendor 1002) treated as the Strix Halo iGPU
-	ComfyUI           bool     `json:"comfyui" yaml:"comfyui"`                         // opt-in ComfyUI
-	ComfyUIGPU        string   `json:"comfyui_gpu" yaml:"comfyui_gpu"`                 // auto | igpu | egpu
-	ComfyUITorchIndex string   `json:"comfyui_torch_index" yaml:"comfyui_torch_index"` // PyTorch wheel index (default rocm10.0 on download.pytorch.org)
-	NPU               bool     `json:"npu" yaml:"npu"`                                 // NPU through Lemonade's FastFlowLM backend (sets iommu=pt)
-	VLLM              bool     `json:"vllm" yaml:"vllm"`                               // vLLM backend of Lemonade (vllm:rocm)
-	DSH               bool     `json:"dsh" yaml:"dsh"`                                 // opt-in DeepSeek Harness web UI (service on the LAN IP)
-	DSHPort           int      `json:"dsh_port" yaml:"dsh_port"`                       // port of the dsh web UI (default 3080)
-	TrustedPublishers []string `json:"trusted_publishers" yaml:"trusted_publishers"`   // Hugging Face accounts the update check searches (empty = any account)
+	LANCIDR           string   `json:"lan_cidr" yaml:"lan_cidr"`                                     // auto | comma list
+	SSHUsers          string   `json:"ssh_users" yaml:"ssh_users"`                                   // extra users for ssh hardening
+	Firewall          bool     `json:"firewall" yaml:"firewall"`                                     // nftables: only the LAN reaches ssh and the API
+	SSHHarden         bool     `json:"ssh_harden" yaml:"ssh_harden"`                                 // key-only ssh, no root, new port, AllowUsers
+	GPUFirst          string   `json:"gpu_first" yaml:"gpu_first"`                                   // igpu | egpu: device 0 when an external GPU is present
+	IGPUIDs           string   `json:"igpu_ids" yaml:"igpu_ids"`                                     // PCI device ids (vendor 1002) treated as the Strix Halo iGPU
+	ComfyUI           bool     `json:"comfyui" yaml:"comfyui"`                                       // opt-in ComfyUI
+	ComfyUIGPU        string   `json:"comfyui_gpu" yaml:"comfyui_gpu"`                               // auto | igpu | egpu
+	ComfyUITorchIndex string   `json:"comfyui_torch_index" yaml:"comfyui_torch_index"`               // PyTorch wheel index (default rocm10.0 on download.pytorch.org)
+	NPU               bool     `json:"npu" yaml:"npu"`                                               // NPU through Lemonade's FastFlowLM backend (sets iommu=pt)
+	VLLM              bool     `json:"vllm" yaml:"vllm"`                                             // vLLM backend of Lemonade (vllm:rocm)
+	DSH               bool     `json:"dsh" yaml:"dsh"`                                               // opt-in DeepSeek Harness web UI (service on the LAN IP)
+	DSHPort           int      `json:"dsh_port" yaml:"dsh_port"`                                     // port of the dsh web UI (default 3080)
+	TrustedPublishers []string `json:"trusted_publishers" yaml:"trusted_publishers"`                 // the safe list: Hugging Face accounts the update check searches
+	PublisherSafeList bool     `json:"publisher_safe_list" yaml:"publisher_safe_list"`               // true = new models only from trusted_publishers; false = every account
+	OtherPublishers   []string `json:"other_publishers,omitempty" yaml:"other_publishers,omitempty"` // publishers taken off the safe list (kept so they can be ticked again)
 	// The model catalog: every model the tool knows, with download and Lemonade settings. Edit or add entries
 	// here (the menu and the update check manage it). See the comments in template.yaml.
 	ModelCatalog []Model `json:"model_catalog,omitempty" yaml:"model_catalog,omitempty"`
@@ -82,7 +84,7 @@ func Defaults() *Options {
 		DataDisk: "ask", DataMount: "/opt/llm", DataFS: "auto", DataFormat: "ask", ReserveGB: 20, Listen: "lan", Port: 13305,
 		ROCm: true, ROCmSeries: "latest", LlamaCpp: "source", LlamaCppRef: "latest", HIPTargets: "auto",
 		KeepBuilds: 2, BuildJobs: "auto", LANCIDR: "auto", IGPUIDs: "1586", ComfyUIGPU: "auto", GPUFirst: "igpu", DSHPort: 3080,
-		TrustedPublishers: []string{"unsloth", "ISTA-DASLab", "huihui-ai", "peasantsmith"},
+		TrustedPublishers: []string{"unsloth", "ISTA-DASLab", "huihui-ai", "peasantsmith"}, PublisherSafeList: true,
 	}, ConfigFile: paths.ConfigFile, APIKey: "auto"}
 	// the model list of a new config: the one in the template
 	var t struct {
@@ -178,8 +180,17 @@ func decodeStrict(b []byte, v any) error {
 
 // Save writes the settings of this run into the config file itself. Only the values of keys that changed are
 // replaced; comments, key order and untouched values stay as they are. A missing file is created from the
-// built-in template. The old file is kept as <file>.bak-llmprov-<timestamp> (sys.WriteFile).
+// built-in template. The old file is kept as <file>.bak-llmprov-<timestamp> (sys.WriteFile; the newest 5 are kept).
 func Save(o *Options) { save(o, "", nil, nil, nil) }
+
+// SaveQuiet is Save without the message (for the models menu, which owns the screen).
+func SaveQuiet(o *Options) {
+	quietSave = true
+	defer func() { quietSave = false }()
+	save(o, "", nil, nil, nil)
+}
+
+var quietSave bool
 
 // SaveEval writes the eval result of one model into the config file. It reads the file again first, so a menu or
 // another run that saved in between keeps its changes; o gets the new result too.
@@ -314,7 +325,7 @@ func save(o *Options, id string, r *EvalResult, p *PerplexityResult, br *BenchRe
 	if err != nil {
 		sys.Die("cannot update %s: %v", o.ConfigFile, err)
 	}
-	if sys.WriteFile(o.ConfigFile, out, 0644, "") && !o.DryRun {
+	if sys.WriteFile(o.ConfigFile, out, 0644, "") && !o.DryRun && !quietSave {
 		sys.Info("settings saved in %s", o.ConfigFile)
 	}
 }

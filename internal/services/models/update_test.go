@@ -117,3 +117,30 @@ func TestChangedOnHF(t *testing.T) {
 		t.Error("no record counted as a change")
 	}
 }
+
+func TestNestedBuilds(t *testing.T) {
+	files := []hfFile{
+		{"file", "unsloth/UD-Q4_K_XL/Q-UD-Q4_K_XL-00001-of-00002.gguf", 24e9}, {"file", "unsloth/UD-Q4_K_XL/Q-UD-Q4_K_XL-00002-of-00002.gguf", 12e9},
+		{"file", "unsloth/UD-IQ3_S/Q-UD-IQ3_S-00001-of-00002.gguf", 18e9}, {"file", "unsloth/UD-IQ3_S/Q-UD-IQ3_S-00002-of-00002.gguf", 11e9},
+		{"file", "unsloth/mmproj-BF16.gguf", 1e9},
+		{"file", "ISTA-DASLab/Q-GSQ-RCO-IQ3_S-00001-of-00002.gguf", 8e9}, {"file", "ISTA-DASLab/Q-GSQ-RCO-IQ3_S-00002-of-00002.gguf", 8e9},
+		{"file", "ISTA-DASLab/Q-GSQ-RCO-Q2_K_XL-00001-of-00001.gguf", 14e9},
+		{"file", "drafter/draft-Q4_K_M.gguf", 1e9}, {"file", "README.md", 1},
+	}
+	g := variants(files)
+	want := map[string]float64{"unsloth/UD-Q4_K_XL": 36, "unsloth/UD-IQ3_S": 29, "ISTA-DASLab/IQ3_S": 16, "ISTA-DASLab/Q2_K_XL": 14}
+	if len(g) != len(want) {
+		t.Fatalf("groups %v", g)
+	}
+	for k, v := range want {
+		if g[k] != v {
+			t.Errorf("%s = %v, want %v (%v)", k, g[k], v, g)
+		}
+	}
+	if v, _, ok := pickVariant(g, 100); !ok || v != "unsloth/UD-Q4_K_XL" {
+		t.Errorf("default %s %v", v, ok)
+	}
+	if buildOf("ISTA-DASLab/Q-GSQ-RCO-IQ3_S-00002-of-00002.gguf") != "ISTA-DASLab/IQ3_S" {
+		t.Error("shard 2")
+	}
+}

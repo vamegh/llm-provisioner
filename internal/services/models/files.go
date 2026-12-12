@@ -140,6 +140,14 @@ func planFiles(e *env.Env, m config.Model, r string) (fileplan, error) {
 				mode = "exact"
 			}
 		}
+		if mode == "part" && strings.Contains(variant, "/") { // folder/quantization: files of a folder, told apart by the name
+			for _, x := range list {
+				if x.Type == "file" && buildOf(x.Path) == variant {
+					mode = "build"
+					break
+				}
+			}
+		}
 		var mains []string
 		for _, x := range list {
 			if x.Type != "file" || !strings.HasSuffix(x.Path, ".gguf") {
@@ -152,7 +160,7 @@ func planFiles(e *env.Env, m config.Model, r string) (fileplan, error) {
 				p.mmproj = filepath.Join(r, name(m), x.Path)
 			case isMM:
 				continue
-			case mode == "folder" && strings.HasPrefix(x.Path, variant+"/"), mode == "exact" && x.Path == variant,
+			case mode == "folder" && strings.HasPrefix(x.Path, variant+"/"), mode == "exact" && x.Path == variant, mode == "build" && buildOf(x.Path) == variant,
 				mode == "part" && !strings.Contains(x.Path, "/") && strings.Contains(base, variant):
 			default:
 				continue
