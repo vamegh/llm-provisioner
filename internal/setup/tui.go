@@ -367,7 +367,7 @@ func (u *ui) build() {
 					return "The API port. 13305 is Lemonade's default; llm-client uses it in the address: http://<server>:13305."
 				}},
 			info("API key", func(*ui) string {
-				if k := lemonade.MaskedKey(); k != "" {
+				if k := lemonade.APIKey(); k != "" {
 					return k
 				}
 				return "none yet (Apply generates it)"

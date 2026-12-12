@@ -38,15 +38,6 @@ func lemonadeStart() {
 	_ = sys.Run("systemctl", "restart", "lemond")
 }
 
-// MaskedKey is the API key as the menus show it: the first 4 characters (`llm-provision key` prints all of it).
-func MaskedKey() string {
-	k := APIKey()
-	if len(k) <= 4 {
-		return k
-	}
-	return k[:4] + strings.Repeat("•", 8) + " (sudo llm-provision key)"
-}
-
 func APIKey() string {
 	k := ""
 	for _, l := range strings.Split(sys.ReadFile(paths.LemonadeEnv), "\n") {
@@ -356,11 +347,14 @@ EnvironmentFile=-`+paths.GPUOrderEnv+`
 `+rocm, 0644, "")
 	_ = sys.Run("systemctl", "daemon-reload")
 	_ = sys.Run("systemctl", "enable", "llm-gpu-order.service")
-	_ = sys.Run("systemctl", "start", "llm-gpu-order.service")
+	_ = sys.Run("systemctl", "restart", "llm-gpu-order.service") // write the order again; lemond is stopped here and reads it when setup starts it
 }
 
 // CmdGPUOrder writes the env file so the iGPU is device 0 for Vulkan and ROCm. Empty with one GPU.
 func CmdGPUOrder(e *env.Env, outPath string) {
+	if !e.O.DryRun {
+		waitKFD(kfdWait, 250*time.Millisecond, amdGPUs, kfdGPUs)
+	}
 	lines := gpuOrderLines(e)
 	if e.O.DryRun {
 		sys.Dry("write %s:\n%s", outPath, strings.Join(lines, "\n"))
@@ -383,6 +377,54 @@ func CmdGPUOrder(e *env.Env, outPath string) {
 	_ = os.WriteFile(filepath.Join(filepath.Dir(outPath), "comfyui.env"), []byte(cc), 0644)
 	if cc != "" {
 		fmt.Print("comfyui: " + cc)
+	}
+}
+
+// kfdWait is how long gpu-order waits at boot for every AMD GPU to appear to ROCm (KFD). amdgpu adds the GPUs to KFD
+// a few seconds after the module loads; an order written before that has no ROCm line.
+const kfdWait = 10 * time.Second
+
+// amdGPUs counts the AMD GPUs on the PCI bus.
+func amdGPUs() int {
+	n := 0
+	for _, g := range hw.ListGPUs() {
+		if g.Vendor == "1002" {
+			n++
+		}
+	}
+	return n
+}
+
+// kfdGPUs counts the GPU nodes in the KFD topology (the CPU node has gfx_target_version 0).
+func kfdGPUs() int {
+	nodes, _ := filepath.Glob("/sys/class/kfd/kfd/topology/nodes/*")
+	n := 0
+	for _, d := range nodes {
+		for _, x := range strings.Split(sys.ReadFile(d+"/properties"), "\n") {
+			if f := strings.Fields(x); len(f) == 2 && f[0] == "gfx_target_version" && sys.Atoi(f[1]) != 0 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// waitKFD waits until KFD has as many GPUs as the PCI bus has AMD GPUs, at most limit. Only with two or more GPUs
+// (one GPU needs no order). It returns false and warns when the limit ran out.
+func waitKFD(limit, step time.Duration, pci, kfd func() int) bool {
+	want := pci()
+	if want < 2 {
+		return true
+	}
+	for end := time.Now().Add(limit); ; time.Sleep(step) {
+		got := kfd()
+		if got >= want {
+			return true
+		}
+		if time.Now().After(end) {
+			sys.Warn("only %d of %d AMD GPUs visible to ROCm after %s: the ROCm order may be missing", got, want, limit)
+			return false
+		}
 	}
 }
 

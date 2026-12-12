@@ -421,6 +421,8 @@ func (m *menu) evalLines() []string {
 		mins, _ := m.minutes(r)
 		st := stDim.Render("no result")
 		switch {
+		case m.job == jobPPL && r.Perplexity != nil && r.Perplexity.Failed():
+			st = stWarn.Render("failed (" + r.Perplexity.Date + ")")
 		case m.job == jobPPL && r.Perplexity != nil:
 			st = fmt.Sprintf("HellaSwag %.1f, WinoGrande %.1f (%s)", r.Perplexity.HellaSwag, r.Perplexity.WinoGrande, r.Perplexity.Date)
 		case m.job == jobPPL:
@@ -473,11 +475,11 @@ func benchLine(b config.BenchResult) string {
 // perplexityCaveats explain what the llama-perplexity scores mean and what they do not.
 const perplexityCaveats = "These scores come from llama.cpp's llama-perplexity tool. It makes the model write nothing: for every task it measures how likely the model finds each possible answer. HellaSwag: which of 4 endings of an everyday scene is most likely. WinoGrande: which of 2 things a pronoun means. 400 tasks each, % correct.\n\nCaveats: they are NOT in the score or the rank. The text is given raw, without the model's chat format; the data sets are public and probably in the training data; across model families they often disagree with our own tests (Gemma 4 scores low here and well in eval). They are useful to compare quantizations of the same model (a lower score shows quantization damage)."
 
-// pplOrder lists the models with a perplexity result, best average first.
+// pplOrder lists the models with a perplexity score, best average first (a failed run has none).
 func pplOrder(rows []config.Model) []config.Model {
 	var l []config.Model
 	for _, r := range rows {
-		if r.Perplexity != nil {
+		if r.Perplexity != nil && !r.Perplexity.Failed() {
 			l = append(l, r)
 		}
 	}
@@ -566,6 +568,71 @@ func (m *menu) toggleHelper() {
 	_, why := pairing(m.e, m.chosen())
 	m.msg = r.ID + " becomes the helper on apply: " + why
 	m.rebuild()
+}
+
+// toggleDefault makes the chat model under the cursor the default (only one is); on the default it removes the mark.
+func (m *menu) toggleDefault() {
+	r, ok := m.curModel()
+	if !ok {
+		m.msg = "move the cursor to a model first"
+		return
+	}
+	if typeOf(*r) != "chat" {
+		m.msg = r.ID + " cannot be the default: the default is a chat model"
+		return
+	}
+	if r.Default {
+		r.Default = false
+		m.msg = r.ID + " is no longer the default"
+		return
+	}
+	if !r.Install {
+		m.toggleInstall()
+		if !r.Install {
+			return
+		}
+	}
+	for i := range m.rows {
+		m.rows[i].Default = false
+	}
+	r.Default = true
+	m.msg = r.ID + " becomes the default on apply: loaded after every Lemonade start; OpenCode and DeepSeek Harness start with it"
+	m.rebuild()
+}
+
+// cycleInst is space / Enter on INST: [ ] -> [x] install -> [D] install and make it the default -> [ ] remove. A
+// model that cannot be the default (not a chat model) goes [ ] -> [x] -> [ ].
+func (m *menu) cycleInst() {
+	r, ok := m.curModel()
+	if !ok {
+		m.msg = "move the cursor to a model first"
+		return
+	}
+	switch {
+	case !r.Install:
+		m.toggleInstall()
+	case !r.Default && typeOf(*r) == "chat":
+		m.toggleDefault()
+	default:
+		r.Default = false
+		m.toggleInstall()
+		if !r.Install && m.orig[r.ID].Default {
+			m.msg = r.ID + " is no longer the default; on apply it is removed and no model is loaded at start"
+		}
+	}
+}
+
+// defaultChange is the default model before and after the pending changes ("" = none).
+func (m *menu) defaultChange() (was, now string) {
+	for _, r := range m.rows {
+		if m.orig[r.ID].Default {
+			was = r.ID
+		}
+		if r.Default {
+			now = r.ID
+		}
+	}
+	return
 }
 
 // chosen are the ticked models.

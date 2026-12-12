@@ -27,3 +27,11 @@ func OrStr(a, b string) string {
 	}
 	return a
 }
+
+// OrFloat is a, or b when a is 0.
+func OrFloat(a, b float64) float64 {
+	if a == 0 {
+		return b
+	}
+	return a
+}

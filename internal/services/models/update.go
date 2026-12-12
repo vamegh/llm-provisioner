@@ -236,23 +236,49 @@ var quantRe = regexp.MustCompile(`(?i)((?:UD-)?(?:IQ|Q)\d(?:_[A-Z0-9]+)*|BF16|F1
 
 var folderRe = regexp.MustCompile(`(?i)(IQ|Q)\d|BF16|F16`)
 
-// variants groups the model files of a repo (not the vision files) by folder or by quantization name and sums
-// their sizes in GB.
+// notModelDirRe names folders that hold patches or draft models, not builds of the model.
+var notModelDirRe = regexp.MustCompile(`(?i)patch|draft|spec|mtp`)
+
+// buildOf names the build a model file belongs to ("" = not a build): the quantization at the top of the repo
+// (UD-Q4_K_XL), the first folder named after a quantization (Q8_0), the path to a quantization folder inside
+// another folder (unsloth/UD-Q4_K_XL), or the folder plus the quantization in the file name when the folder
+// itself is not named after one (ISTA-DASLab/IQ2_S). Vision files are not builds.
+func buildOf(p string) string {
+	if !strings.HasSuffix(p, ".gguf") || strings.Contains(strings.ToLower(p), "mmproj") {
+		return ""
+	}
+	dir, file := path.Split(p)
+	dir = strings.TrimSuffix(dir, "/")
+	if dir == "" {
+		if m := quantRe.FindStringSubmatch(file); m != nil {
+			return m[1]
+		}
+		return ""
+	}
+	parts := strings.Split(dir, "/")
+	for i, seg := range parts {
+		if folderRe.MatchString(seg) { // a folder named after a quantization
+			return strings.Join(parts[:i+1], "/")
+		}
+	}
+	if notModelDirRe.MatchString(dir) { // patches, drafters: not models
+		return ""
+	}
+	if m := quantRe.FindStringSubmatch(file); m != nil {
+		return dir + "/" + m[1]
+	}
+	return ""
+}
+
+// variants groups the model files of a repo (not the vision files) by build (see buildOf) and sums their sizes
+// in GB.
 func variants(files []hfFile) map[string]float64 {
 	g := map[string]float64{}
 	for _, f := range files {
-		if f.Type != "file" || !strings.HasSuffix(f.Path, ".gguf") || strings.Contains(strings.ToLower(f.Path), "mmproj") {
+		if f.Type != "file" {
 			continue
 		}
-		key := ""
-		if i := strings.Index(f.Path, "/"); i >= 0 {
-			if folderRe.MatchString(f.Path[:i]) { // a folder named after a quantization; others (patch-*, drafters) are not models
-				key = f.Path[:i]
-			}
-		} else if m := quantRe.FindStringSubmatch(f.Path); m != nil {
-			key = m[1]
-		}
-		if key != "" {
+		if key := buildOf(f.Path); key != "" {
 			g[key] += float64(f.Size) / 1e9
 		}
 	}
@@ -266,7 +292,7 @@ var preferred = []string{"UD-Q4_K_XL", "Q4_K_XL", "UD-Q4_K_M", "Q4_K_M", "UD-IQ4
 func pickVariant(g map[string]float64, maxGB float64) (name string, sizeGB float64, ok bool) {
 	for _, p := range preferred {
 		for k, sz := range g {
-			if strings.EqualFold(k, p) && sz <= maxGB {
+			if (strings.EqualFold(k, p) || strings.EqualFold(path.Base(k), p)) && sz <= maxGB {
 				return k, sz, true
 			}
 		}
@@ -451,8 +477,8 @@ func FindCandidates(e *env.Env) ([]Candidate, error) {
 		taken[m.ID] = true
 	}
 	pubs := e.O.TrustedPublishers
-	if len(pubs) == 0 {
-		pubs = []string{""}
+	if !e.O.PublisherSafeList {
+		pubs = []string{""} // every account
 	}
 	var repos []hfRepo
 	for _, p := range pubs {

@@ -1,13 +1,21 @@
 package client
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"llm-provisioner/internal/sys"
+)
 
 func TestAPIBase(t *testing.T) {
 	for in, want := range map[string]string{
 		"http://192.168.1.50:13305":  "http://192.168.1.50:13305/api/v1",
 		"http://192.168.1.50:13305/": "http://192.168.1.50:13305/api/v1",
-		"http://h:13305/api/v1":    "http://h:13305/api/v1",
-		" http://h:13305/api/v1/ ": "http://h:13305/api/v1",
+		"http://h:13305/api/v1":      "http://h:13305/api/v1",
+		" http://h:13305/api/v1/ ":   "http://h:13305/api/v1",
 	} {
 		if got := apiBase(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
@@ -64,5 +72,32 @@ func TestHelperRouterMCP(t *testing.T) {
 	s := mcpServer("http://h:13305/api/v1", "K")
 	if s["url"] != "http://h:13305/mcp" || s["oauth"] != false || s["headers"].(map[string]any)["Authorization"] != "Bearer K" {
 		t.Fatalf("mcp: %+v", s)
+	}
+}
+
+// llm-client keeps the newest 5 of its own backups of a file; copies made by hand stay.
+func TestTrimBackups(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "opencode.jsonc")
+	for i := 0; i < 7; i++ {
+		_ = os.WriteFile(f+".bak-20261201-00000"+string(rune('0'+i)), nil, 0644)
+	}
+	_ = os.WriteFile(f+".bak-mine", nil, 0644)
+	trimBackups(f)
+	l, _ := filepath.Glob(f + ".bak-*")
+	if len(l) != 6 || !sys.FileExists(f+".bak-mine") || sys.FileExists(f+".bak-20261201-000001") || !sys.FileExists(f+".bak-20261201-000006") {
+		t.Fatalf("%v", l)
+	}
+}
+
+// The server's default is the chat model loaded without a pin (the helper is pinned).
+func TestServerDefault(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"all_models_loaded":[{"model_name":"user.Small-Helper","pinned":true},{"model_name":"kokoro-v1","pinned":false},{"model_name":"user.Big","pinned":false}]}`))
+	}))
+	defer srv.Close()
+	mods := []ManModel{{ID: "user.Big"}, {ID: "user.Small-Helper", Helper: true}}
+	if d := serverDefault(srv.URL, "", mods); d != "user.Big" {
+		t.Fatalf("default %q", d)
 	}
 }

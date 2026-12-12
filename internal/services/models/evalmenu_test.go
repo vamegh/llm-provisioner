@@ -1,6 +1,7 @@
 package models
 
 import (
+	tea "github.com/charmbracelet/bubbletea"
 	"strings"
 	"testing"
 
@@ -66,8 +67,11 @@ func noResults(m *menu) {
 // The template ships with eval results, so a new install comes ranked.
 func TestTemplateRanked(t *testing.T) {
 	m := testMenu(t, false)
-	if r := m.row("qwen4-35b"); r.Rank != "1" || r.Eval == nil || len(r.Eval.PlanBonus) == 0 {
-		t.Fatalf("qwen4-35b: rank %q eval %+v", r.Rank, r.Eval)
+	if r := m.row("qwen4-35b-q8"); r.Rank != "1" || r.Eval == nil || len(r.Eval.PlanBonus) == 0 {
+		t.Fatalf("qwen4-35b-q8: rank %q eval %+v", r.Rank, r.Eval)
+	}
+	if r := m.row("qwen4-35b"); r.Rank != "2" || r.Bench == nil {
+		t.Fatalf("qwen4-35b: rank %q bench %+v", r.Rank, r.Bench)
 	}
 }
 
@@ -181,5 +185,132 @@ func TestMenuPerplexityScreen(t *testing.T) {
 	m.Update(key("esc"))
 	if m.job != "" || m.md != mdNone {
 		t.Fatal("esc leaves the perplexity screen")
+	}
+}
+
+// A failed perplexity run shows "failed" in the PPL cell, its reason in the PPL help, and takes no place in the order.
+func TestMenuPerplexityFailed(t *testing.T) {
+	m := testMenu(t, true)
+	noResults(m)
+	note := "hellaswag: src/models/qwen4exp.cpp:1455: GGML_ASSERT(...) failed\nwinogrande: exit status 1"
+	for i := range m.rows {
+		switch m.rows[i].ID {
+		case "qwen4-35b":
+			m.rows[i].Perplexity = &config.PerplexityResult{Date: "2026-12-12", Minutes: 1, Notes: note}
+		case "gpt-oss-20b":
+			m.rows[i].Perplexity = &config.PerplexityResult{Date: "2026-12-07", HellaSwag: 58.2, WinoGrande: 68.8, Minutes: 4}
+		}
+	}
+	r := m.row("qwen4-35b")
+	if got := pplText(r); got != "failed" {
+		t.Fatalf("PPL cell %q", got)
+	}
+	s := ansi.Strip(m.helpPPL(r))
+	for _, want := range []string{"HellaSwag  failed", "WinoGrande failed", "Why there is no score", "qwen4exp.cpp:1455", "winogrande: exit status 1"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("PPL help missing %q:\n%s", want, s)
+		}
+	}
+	if place, of := pplPlace(m.rows, "qwen4-35b"); place != 0 || of != 1 {
+		t.Fatalf("failed run placed %d of %d", place, of)
+	}
+}
+
+// Space on INST cycles [ ] -> [x] install -> [D] default -> [ ] remove; the old default loses its mark; apply shows it.
+func TestMenuInstCycle(t *testing.T) {
+	m := testMenu(t, true)
+	old := m.goTo(t, "flashnext-q4kxl")
+	if !old.Default {
+		t.Fatal("the template's default is flashnext-q4kxl")
+	}
+	r := m.goTo(t, "qwen4-35b-q8")
+	m.Update(key(" "))
+	if !r.Install || r.Default {
+		t.Fatalf("first press installs: install %v default %v", r.Install, r.Default)
+	}
+	m.Update(key(" "))
+	if !r.Default || old.Default || !m.pending() {
+		t.Fatalf("second press makes it the default: new %v, old %v; msg %q", r.Default, old.Default, m.msg)
+	}
+	if s := screen(m); !strings.Contains(s, "[D]") {
+		t.Fatalf("[D] missing:\n%s", s)
+	}
+	m.Update(key("a"))
+	if s := screen(m); !strings.Contains(s, "Default model: flashnext-q4kxl → qwen4-35b-q8") {
+		t.Fatalf("apply screen:\n%s", s)
+	}
+	m.Update(key("esc"))
+	m.goTo(t, "qwen4-35b-q8")
+	m.Update(key(" "))
+	if r.Install || r.Default {
+		t.Fatalf("third press removes it: install %v default %v", r.Install, r.Default)
+	}
+	k := m.goTo(t, "kokoro-v1") // not a chat model: [ ] -> [x] -> [ ]
+	was := k.Install
+	m.Update(key(" "))
+	m.Update(key(" "))
+	if k.Default || k.Install != was {
+		t.Fatalf("speech model: install %v (was %v) default %v", k.Install, was, k.Default)
+	}
+}
+
+// The footer shows the keys of the screen in use, 7 per row; F1 explains them; ? scrolls the help panel.
+func TestMenuKeysAndHelpScroll(t *testing.T) {
+	m := testMenu(t, false)
+	m.goTo(t, "qwen38-27b")
+	s := screen(m)
+	if !strings.Contains(s, "F1 keys") || !strings.Contains(s, "? scroll help") || strings.Contains(s, "m default") {
+		t.Fatalf("footer:\n%s", s)
+	}
+	sys.StateSet("model_disk:qwen38-27b", "system")
+	m.Update(key("e"))
+	lines := strings.Split(screen(m), "\n")
+	if f := strings.Join(lines[len(lines)-4:], "\n"); m.md != mdEval || strings.Contains(f, "d disk") || !strings.Contains(f, "space tick") {
+		t.Fatalf("eval screen footer (md %v):\n%s", m.md, f)
+	}
+	m.Update(key("esc"))
+	m.Update(tea.KeyMsg{Type: tea.KeyF1})
+	if m.md != mdKeys || !strings.Contains(screen(m), "[ ] → [x] install → [D]") {
+		t.Fatalf("F1 page:\n%s", screen(m))
+	}
+	m.Update(key("esc"))
+	if m.md != mdNone {
+		t.Fatal("Esc leaves the F1 page")
+	}
+	m.Update(tea.WindowSizeMsg{Width: 150, Height: 24}) // the help does not fit
+	m.col = colRank
+	if s := screen(m); !strings.Contains(s, "? scrolls the help") {
+		t.Fatalf("no scroll hint:\n%s", s)
+	}
+	m.Update(key("?"))
+	m.Update(key("down"))
+	if !m.helpFocus || m.helpTop != 1 {
+		t.Fatalf("focus %v top %d", m.helpFocus, m.helpTop)
+	}
+	m.Update(key("esc"))
+	if m.helpFocus {
+		t.Fatal("Esc leaves the help panel")
+	}
+	// up at the top of the list reaches the reserve
+	m.cur = 0
+	m.Update(key("up"))
+	if m.focus != focReserve {
+		t.Fatalf("focus %d", m.focus)
+	}
+	m.Update(key("down"))
+	if m.focus != focList || m.cur != 0 {
+		t.Fatalf("down from the reserve: focus %d cur %d", m.focus, m.cur)
+	}
+}
+
+// The unit after lemond start loads the default model unpinned (state default_model).
+func TestSetDefaultState(t *testing.T) {
+	e := menuEnv(t, false)
+	list := []config.Model{{ID: "a", Type: "chat", LemonadeName: "A", Default: true}, {ID: "h", Type: "chat", Helper: true}}
+	sys.SetMode(true, true) // dry run: nothing is written
+	setHelperPin(e, list, 2)
+	sys.SetMode(false, true)
+	if d, ok := defaultOf(list); !ok || lemonadeID(d) != "user.A" {
+		t.Fatalf("default %v %v", d, ok)
 	}
 }

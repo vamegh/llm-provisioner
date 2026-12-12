@@ -132,3 +132,17 @@ func TestQuickEval(t *testing.T) {
 		t.Fatalf("summary %q", e.Summary())
 	}
 }
+
+// A quick result shows the ledger out of 50, no plan points and the 3 coding tasks.
+func TestQuickEvalDetail(t *testing.T) {
+	e := config.EvalResult{Mode: config.EvalQuick, LedgerFound: 18, LedgerWrong: 2, CodingFirst: 49, CodingFinal: 49, CodingTotal: 52, Minutes: 14}
+	s := ansi.Strip(evalDetail(e))
+	for _, want := range []string{"40.0 / 50", "not part of the quick eval", "49 of 52 test cases of 3 tasks", "47.1 / 50"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "/ 25") {
+		t.Fatalf("a quick result has no 25-point parts:\n%s", s)
+	}
+}

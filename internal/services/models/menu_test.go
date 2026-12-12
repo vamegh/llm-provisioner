@@ -267,13 +267,13 @@ func TestMenuFoldSearchFilter(t *testing.T) {
 			t.Fatalf("DeepSeek shown after unticking it: %s", id)
 		}
 	}
-	// sort by size inside a family
+	// sort by size inside a format group of a family
 	m.flt = defaultFilter()
 	m.sortBy = 2
 	m.rebuild()
 	prev := -1
 	for _, it := range m.items {
-		if it.kind == itFamily {
+		if it.kind == itFamily || it.kind == itFormat {
 			prev = -1
 		}
 		if it.kind == itModel {
@@ -307,16 +307,23 @@ func TestMenuReserveAndQuit(t *testing.T) {
 	}
 }
 
-// The update screen ticks changed models, not new ones; Enter runs it.
+// u opens the Update menu: the installed models with changed files are ticked; Enter there runs the update.
 func TestMenuUpdateScreen(t *testing.T) {
 	m := testMenu(t, false)
-	m.Update(updMsg{changed: []Changed{{Model: m.rows[0], Files: 2, Of: 4, GB: 50}, {Model: m.rows[2], Unknown: true}},
-		cands: []Candidate{{Repo: "o/new-GGUF", Variant: "Q4_K_M", SizeGB: 10, Model: config.Model{ID: "new", Family: "New"}}}})
-	if m.md != mdUpdate || !m.updSel[0] || m.updSel[1] || m.updSel[2] {
-		t.Fatalf("md %d sel %v", m.md, m.updSel)
+	m.Update(key("u"))
+	if m.md != mdUpdate || m.hub.screen != uHome {
+		t.Fatalf("md %d", m.md)
+	}
+	m.Update(hubChangedMsg{changed: []Changed{{Model: m.rows[0], Files: 2, Of: 4, GB: 50}, {Model: m.rows[2], Unknown: true}}})
+	if !strings.Contains(screen(m), "1 with changed files") {
+		t.Fatalf("home:\n%s", screen(m))
+	}
+	m.Update(key("enter"))
+	if m.hub.screen != uChanged || !m.updSel[0] || m.updSel[1] {
+		t.Fatalf("screen %d sel %v", m.hub.screen, m.updSel)
 	}
 	s := screen(m)
-	for _, want := range []string{"2 of 4 files changed", "cannot check", "o/new-GGUF"} {
+	for _, want := range []string{"2 of 4 files changed", "cannot check"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -372,5 +379,37 @@ func TestMenuGroupOrder(t *testing.T) {
 	m.rebuild()
 	if m.items[0].typ != "tts" {
 		t.Fatalf("the type with more models should come first, got %s", m.items[0].typ)
+	}
+}
+
+// Under each family the models are grouped by how they run (llama.cpp, vLLM, ...); the groups fold.
+func TestMenuFormatGroups(t *testing.T) {
+	m := testMenu(t, false)
+	for k := range m.fold {
+		m.fold[k] = false
+	}
+	m.rebuild()
+	var groups []string
+	for _, it := range m.items {
+		if it.kind == itFormat && it.fam == "Qwen" {
+			groups = append(groups, it.format)
+		}
+	}
+	if strings.Join(groups, ",") != "gguf,vllm" {
+		t.Fatalf("Qwen groups %v", groups)
+	}
+	if !strings.Contains(screen(m), "▼ vLLM (2)") {
+		t.Fatalf("screen:\n%s", screen(m))
+	}
+	for i, it := range m.items {
+		if it.kind == itFormat && it.fam == "Qwen" && it.format == "vllm" {
+			m.cur = i
+		}
+	}
+	m.Update(key("enter"))
+	for _, it := range m.items {
+		if it.kind == itModel && it.fam == "Qwen" && it.format == "vllm" {
+			t.Fatal("the vLLM group did not fold")
+		}
 	}
 }

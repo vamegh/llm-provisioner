@@ -190,3 +190,19 @@ func TestAbliteratedNoImatrix(t *testing.T) {
 		t.Errorf("main %s mmproj %s", p.main, p.mmproj)
 	}
 }
+
+func TestPlanNestedVariant(t *testing.T) {
+	hfCache["o/n"] = []hfFile{
+		{"file", "unsloth/UD-Q4_K_XL/Q-UD-Q4_K_XL-00002-of-00002.gguf", 1}, {"file", "unsloth/UD-Q4_K_XL/Q-UD-Q4_K_XL-00001-of-00002.gguf", 1},
+		{"file", "ISTA-DASLab/Q-RCO-IQ3_S-00001-of-00002.gguf", 1}, {"file", "ISTA-DASLab/Q-RCO-IQ3_S-00002-of-00002.gguf", 1},
+		{"file", "ISTA-DASLab/Q-RCO-Q2_K_XL-00001-of-00001.gguf", 1},
+	}
+	p, err := planFiles(testEnv(), config.Model{ID: "n", Source: "o/n:unsloth/UD-Q4_K_XL"}, "/R")
+	if err != nil || len(p.files) != 2 || p.main != "/R/n/unsloth/UD-Q4_K_XL/Q-UD-Q4_K_XL-00001-of-00002.gguf" {
+		t.Fatalf("folder: %v %d %s", err, len(p.files), p.main)
+	}
+	p, err = planFiles(testEnv(), config.Model{ID: "n", Source: "o/n:ISTA-DASLab/IQ3_S"}, "/R")
+	if err != nil || len(p.files) != 2 || p.main != "/R/n/ISTA-DASLab/Q-RCO-IQ3_S-00001-of-00002.gguf" {
+		t.Fatalf("named: %v %d %s", err, len(p.files), p.main)
+	}
+}

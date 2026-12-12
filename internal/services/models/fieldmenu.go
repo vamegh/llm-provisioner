@@ -166,6 +166,9 @@ func (m *menu) runOne(job, id string) {
 
 // pplText is the PPL cell: the average of the two scores.
 func pplText(r config.Model) string {
+	if r.Perplexity != nil && r.Perplexity.Failed() {
+		return "failed"
+	}
 	if r.Perplexity == nil || r.Perplexity.Average() == 0 {
 		return "-"
 	}
@@ -193,8 +196,13 @@ func (m *menu) helpPPL(r config.Model) string {
 		if p.Estimated {
 			est = ", time estimated"
 		}
-		fmt.Fprintf(&b, "%s\n  HellaSwag  %s\n  WinoGrande %s\n  place %d of %d by their average (%s, %d min%s)\n", hdr("Result"),
-			pplScore(p.HellaSwag), pplScore(p.WinoGrande), place, of, p.Date, p.Minutes, est)
+		fmt.Fprintf(&b, "%s\n  HellaSwag  %s\n  WinoGrande %s\n", hdr("Result"), pplScore(p.HellaSwag, p.Note("hellaswag")), pplScore(p.WinoGrande, p.Note("winogrande")))
+		if place > 0 {
+			fmt.Fprintf(&b, "  place %d of %d by their average (%s, %d min%s)\n", place, of, p.Date, p.Minutes, est)
+		} else {
+			fmt.Fprintf(&b, "  %s, %d min%s\n", p.Date, p.Minutes, est)
+		}
+		b.WriteString(pplNotes(*p))
 	} else {
 		b.WriteString(stDim.Render("No result yet.") + "\n")
 	}
@@ -202,11 +210,26 @@ func (m *menu) helpPPL(r config.Model) string {
 	return b.String()
 }
 
-func pplScore(v float64) string {
+func pplScore(v float64, note string) string {
+	if v == 0 && note != "" {
+		return stWarn.Render("failed")
+	}
 	if v == 0 {
 		return stDim.Render("not run")
 	}
 	return stVal.Render(fmt.Sprintf("%.1f %%", v))
+}
+
+// pplNotes lists why tests have no score ("" when none failed).
+func pplNotes(p config.PerplexityResult) string {
+	if p.Notes == "" {
+		return ""
+	}
+	s := "\n" + stWarn.Render("Why there is no score") + "\n"
+	for _, l := range strings.Split(p.Notes, "\n") {
+		s += "  " + l + "\n"
+	}
+	return s
 }
 
 // ---- SAMPLING ---------------------------------------------------------------------------------------------------

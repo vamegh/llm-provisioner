@@ -20,7 +20,8 @@ It asks the Lemonade server which models are installed and writes OpenCode's con
 
   --url URL         Lemonade address, for example http://192.168.1.50:13305 (the /api/v1 part is added)
   --api-key KEY     Lemonade API key (asked if not given; stored in the OpenCode config, mode 600; "none" = no key)
-  --default MODEL   default model id (default: Qwen3.8-Flash-Next Q4_K_XL, else the first installed model that is not uncensored)
+  --default MODEL   default model id (default: the server's default model, set in its models menu with m;
+                    else the first installed model that is not uncensored)
   --no-install      only write the configuration, do not install OpenCode
   --dry-run         show what would be done, change nothing
   -h, --help        this help        --version   print the version

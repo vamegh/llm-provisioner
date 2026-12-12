@@ -104,12 +104,17 @@ type Model struct {
 	DGPU         *ModelOptions     `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`                           // overrides when the external GPU is present
 	Abilities    []string          `json:"abilities,omitempty" yaml:"abilities,omitempty"`                 // what the model does natively (vision, tts, stt, image, tools); vision is also implied by mmproj
 	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                       // the small helper model (OpenCode / dsh subagent, titles, summaries)
+	Default      bool              `json:"default,omitempty" yaml:"default,omitempty"`                     // the default chat model: loaded after every Lemonade start, the one OpenCode and dsh start with
 	Pull         string            `json:"pull,omitempty" yaml:"pull,omitempty"`                           // Lemonade registry name: Lemonade downloads and runs it itself (speech, vLLM and NPU models)
-	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                       // for pull models served by an optional Lemonade backend: vllm (setup: vLLM) or flm (setup: NPU)
+	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                       // for pull models: the Lemonade backend: vllm (setup: vLLM), flm (setup: NPU), whispercpp, kokoro
+	PullRepo     string            `json:"pull_repo,omitempty" yaml:"pull_repo,omitempty"`                 // for pull models from Hugging Face: repo[:file]; Lemonade registers it as user.<pull> with the recipe
 	EvalScore    string            `json:"-" yaml:"eval_score,omitempty"`                                  // old (before eval: blocks); read so older files load, removed on save
 	Eval         *EvalResult       `json:"eval,omitempty" yaml:"eval,omitempty"`                           // result of llm-provision eval; the rank is calculated from it
 	Perplexity   *PerplexityResult `json:"perplexity,omitempty" yaml:"perplexity,omitempty"`               // result of llm-provision perplexity (information, not in the rank)
 }
+
+// PullRecipes are the Lemonade backends a pull model can name.
+var PullRecipes = []string{"vllm", "flm", "whispercpp", "kokoro"}
 
 // ModelAbilities are the abilities a catalog entry can list.
 var ModelAbilities = []string{"vision", "tts", "stt", "image", "tools"}
@@ -145,7 +150,7 @@ var ModelTypes = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
 // only model list: models are added by the menu / update or by editing the file.
 func LoadCatalog(o *Options) {
 	seen := map[string]bool{}
-	helper := ""
+	helper, def := "", ""
 	o.Catalog = nil
 	for i := range o.ModelCatalog {
 		movePerplexity(&o.ModelCatalog[i])
@@ -173,8 +178,11 @@ func LoadCatalog(o *Options) {
 		if m.Family == "" {
 			m.Family = "Other"
 		}
-		if m.Recipe != "" && (m.Pull == "" || (m.Recipe != "vllm" && m.Recipe != "flm")) {
-			sys.Die("%s: model %q has recipe %q: recipe is vllm or flm, for a pull model", o.ConfigFile, m.ID, m.Recipe)
+		if m.Recipe != "" && (m.Pull == "" || !sys.ContainsStr(PullRecipes, m.Recipe)) {
+			sys.Die("%s: model %q has recipe %q: recipe is one of %s, for a pull model", o.ConfigFile, m.ID, m.Recipe, strings.Join(PullRecipes, ", "))
+		}
+		if m.PullRepo != "" && m.Recipe == "" {
+			sys.Die("%s: model %q has pull_repo but no recipe (the Lemonade backend that runs it)", o.ConfigFile, m.ID)
 		}
 		if m.Helper && m.Type != "chat" {
 			sys.Die("%s: model %q is marked helper but its type is %s (a helper is a chat model)", o.ConfigFile, m.ID, m.Type)
@@ -184,6 +192,15 @@ func LoadCatalog(o *Options) {
 		}
 		if m.Helper {
 			helper = m.ID
+		}
+		if m.Default && m.Type != "chat" {
+			sys.Die("%s: model %q is marked default but its type is %s (the default is a chat model)", o.ConfigFile, m.ID, m.Type)
+		}
+		if m.Default && def != "" {
+			sys.Die("%s: models %q and %q are both marked default (only one can be)", o.ConfigFile, def, m.ID)
+		}
+		if m.Default {
+			def = m.ID
 		}
 		seen[m.ID] = true
 		o.Catalog = append(o.Catalog, m)
@@ -325,7 +342,21 @@ type PerplexityResult struct {
 	WinoGrande float64 `json:"winogrande,omitempty" yaml:"winogrande,omitempty"`
 	Minutes    int     `json:"minutes" yaml:"minutes"`
 	Estimated  bool    `json:"estimated,omitempty" yaml:"estimated,omitempty"` // minutes estimated (moved from an eval run that included it)
+	Notes      string  `json:"notes,omitempty" yaml:"notes,omitempty"`         // why a test has no score: one "<test>: <reason>" line per failed test
 }
+
+// Note is the failure reason of one test ("hellaswag" or "winogrande"), "" when it did not fail.
+func (p PerplexityResult) Note(kind string) string {
+	for _, l := range strings.Split(p.Notes, "\n") {
+		if r, ok := strings.CutPrefix(l, kind+": "); ok {
+			return r
+		}
+	}
+	return ""
+}
+
+// Failed: the result holds no score, only failure reasons.
+func (p PerplexityResult) Failed() bool { return p.Average() == 0 && p.Notes != "" }
 
 // Average is the mean of the two scores (the ones that exist), used to order the models.
 func (p PerplexityResult) Average() float64 {

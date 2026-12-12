@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -128,6 +129,63 @@ func BuilderUser() string {
 	return u
 }
 
+// RunAsBuilderIn runs a command as the build user (BuilderUser, else root) in dir, with its output on the terminal.
+// It returns the command line as run and the last lines of its output (for the error message when it fails).
+func RunAsBuilderIn(dir string, env []string, name string, args ...string) (cmdline, tail string, err error) {
+	argv := append([]string{name}, args...)
+	if u := BuilderUser(); u != "" {
+		argv = append(append([]string{"runuser", "-u", u, "--", "env"}, env...), argv...)
+	}
+	cmdline = strings.Join(argv, " ")
+	logfile("+ (in " + dir + ") " + cmdline)
+	if runMode.dryRun {
+		Dry("(in %s) %s", dir, cmdline)
+		return cmdline, "", nil
+	}
+	t := &tailBuf{max: 40}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	w := io.MultiWriter(os.Stdout, t) // one writer for both: exec copies them in one stream, in order
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, w, w
+	err = cmd.Run()
+	return cmdline, t.String(), err
+}
+
+// tailBuf keeps the last max lines written to it.
+type tailBuf struct {
+	mu    sync.Mutex
+	max   int
+	lines []string
+	part  string
+}
+
+func (t *tailBuf) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	l := strings.Split(strings.ReplaceAll(t.part+string(p), "\r", "\n"), "\n")
+	t.part = l[len(l)-1]
+	for _, x := range l[:len(l)-1] {
+		if strings.TrimSpace(x) != "" {
+			t.lines = append(t.lines, x)
+		}
+	}
+	if len(t.lines) > t.max {
+		t.lines = t.lines[len(t.lines)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuf) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	l := t.lines
+	if strings.TrimSpace(t.part) != "" {
+		l = append(l, t.part)
+	}
+	return strings.Join(l, "\n")
+}
+
 func RunAsBuilder(env []string, name string, args ...string) error {
 	if u := BuilderUser(); u != "" {
 		a := append([]string{"-u", u, "--", "env"}, env...)
@@ -194,7 +252,7 @@ func WriteFile(path, content string, mode os.FileMode, owner string) bool {
 		return true
 	}
 	if FileExists(path) {
-		_ = CopyFile(path, path+".bak-llmprov-"+time.Now().Format("20060102150405"))
+		Backup(path)
 	}
 	EnsureDirQuiet(filepath.Dir(path), 0755)
 	tmp := path + ".tmp-llmprov"
@@ -210,6 +268,46 @@ func WriteFile(path, content string, mode os.FileMode, owner string) bool {
 	}
 	logfile("wrote " + path)
 	return true
+}
+
+// KeepBackups is how many backups of a file the tool keeps (the newest).
+const KeepBackups = 5
+
+// Backup copies a file to <file>.bak-llmprov-<time> before the tool changes it, records the copy in the state
+// file and deletes the older copies beyond KeepBackups. Copies of that name that are not recorded yet (made by
+// earlier versions) are recorded first, so they count too.
+func Backup(path string) {
+	if runMode.dryRun {
+		return
+	}
+	b := path + ".bak-llmprov-" + time.Now().Format("20060102150405")
+	if err := CopyFile(path, b); err != nil {
+		Warn("cannot back up %s: %v", path, err)
+		return
+	}
+	key := "backups:" + path
+	var l []string
+	_ = json.Unmarshal([]byte(StateGet(key)), &l)
+	old, _ := filepath.Glob(path + ".bak-llmprov-*")
+	l = append(l, old...)
+	sort.Strings(l) // the time stamp sorts
+	var keep []string
+	for i, f := range l {
+		if (i > 0 && f == l[i-1]) || !FileExists(f) {
+			continue
+		}
+		keep = append(keep, f)
+	}
+	for len(keep) > KeepBackups {
+		if err := os.Remove(keep[0]); err != nil && !os.IsNotExist(err) {
+			Warn("cannot delete the old backup %s: %v", keep[0], err)
+			break
+		}
+		logfile("deleted old backup " + keep[0])
+		keep = keep[1:]
+	}
+	j, _ := json.Marshal(keep)
+	StateSet(key, string(j))
 }
 
 func CopyFile(src, dst string) error {

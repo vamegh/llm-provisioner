@@ -126,10 +126,16 @@ func Run(e *env.Env) bool {
 		}
 	}
 	if e.HW.HaveDGPU {
-		if s := sys.ReadTrim(paths.GPUOrderEnv); s != "" {
-			v.Pass("GPU order for lemond: %s", strings.ReplaceAll(s, "\n", " "))
-		} else {
+		switch s := sys.ReadTrim(paths.GPUOrderEnv); {
+		case s == "":
 			v.Fail("external GPU present but %s is empty (systemctl status llm-gpu-order)", paths.GPUOrderEnv)
+		case !strings.Contains(s, "HIP_VISIBLE_DEVICES="):
+			v.Fail("%s has no ROCm order (HIP_VISIBLE_DEVICES): ROCm0 may be the external GPU (sudo systemctl restart llm-gpu-order lemond)", paths.GPUOrderEnv)
+		default:
+			v.Pass("GPU order for lemond: %s", strings.ReplaceAll(s, "\n", " "))
+		}
+		if f := comfyui.EnvFile; sys.FileExists(comfyui.Unit) && !strings.Contains(sys.ReadFile(f), "HIP_VISIBLE_DEVICES=") {
+			v.Fail("%s has no ROCm GPU choice: ComfyUI sees every GPU (sudo systemctl restart llm-gpu-order comfyui)", f)
 		}
 	}
 	bin := e.LlamaBin

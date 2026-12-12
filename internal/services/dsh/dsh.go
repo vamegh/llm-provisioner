@@ -340,7 +340,12 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	var ms []map[string]any
-	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	sort.Slice(list, func(i, j int) bool { // the default model first, then by name
+		if list[i].Default != list[j].Default {
+			return list[i].Default
+		}
+		return list[i].ID < list[j].ID
+	})
 	for _, m := range list {
 		in := []string{"text"}
 		if m.Vision {
