@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -494,6 +495,13 @@ func registerDefaultRouter(e *env.Env, list []config.Model) {
 // DefaultTarget is the model user.Default points at ("" = not registered).
 func DefaultTarget() string { return sys.StateGet("default_router") }
 
+// ApplyRunning: models --apply is running (paths.ApplyMark names a live process; a mark left by a crashed apply
+// counts as not running).
+func ApplyRunning() bool {
+	pid := strings.TrimSpace(sys.ReadFile(paths.ApplyMark))
+	return pid != "" && pid != strconv.Itoa(os.Getpid()) && sys.FileExists("/proc/"+pid)
+}
+
 // HelperTarget is the model user.Helper points at now ("" = not registered yet).
 func HelperTarget() string { return sys.StateGet("helper_target") }
 
@@ -679,6 +687,9 @@ const helperPoll = 2 * time.Second
 // serves the helpers of the main model Lemonade has loaded (the default model's helpers when none is). It pauses
 // while eval, perplexity or bench run (they load and unload models themselves).
 func HelperWatch(e *env.Env) {
+	for ApplyRunning() { // models --apply is registering models and routers: no model load until it has ended
+		time.Sleep(helperPoll)
+	}
 	if err := PinHelper(e); err != nil {
 		fmt.Println("start: " + err.Error())
 	}
@@ -686,7 +697,7 @@ func HelperWatch(e *env.Env) {
 	prev := map[string]bool{}
 	for {
 		time.Sleep(helperPoll)
-		if EvalRunning() != "" {
+		if EvalRunning() != "" || ApplyRunning() {
 			continue
 		}
 		if t := fileTime(e.O.ConfigFile); !t.Equal(mtime) { // the menu saved: read the helpers again
