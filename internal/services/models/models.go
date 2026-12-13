@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"llm-provisioner/internal/config"
 	"llm-provisioner/internal/env"
+	"llm-provisioner/internal/paths"
 	"llm-provisioner/internal/services/lemonade"
 	"llm-provisioner/internal/sys"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -308,7 +310,6 @@ func modelsWriteOptions(e *env.Env) {
 	}
 	registerHelperRouter(e, e.O.Catalog)
 	registerDefaultRouter(e, installedList(e))
-	restartHelperWatch(e)
 }
 
 // installedList is the catalog's models set to install.
@@ -398,6 +399,10 @@ func Install(e *env.Env) bool {
 		sys.Warn("llm-provision eval is running (%s); run models again when it is done, or stop it: sudo systemctl stop %s", now, EvalUnit)
 		return false
 	}
+	if !e.O.DryRun { // llm-helper waits: a model load would hold up every registration (up to a minute each)
+		sys.WriteFile(paths.ApplyMark, strconv.Itoa(os.Getpid())+"\n", 0644, "")
+		defer os.Remove(paths.ApplyMark)
+	}
 	if len(e.Selected) > 0 && !e.O.DryRun {
 		if err := lemonade.CheckRegisterSupport(); err != nil {
 			sys.Warn("%v", err)
@@ -436,6 +441,7 @@ func Install(e *env.Env) bool {
 	}
 	modelsWriteOptions(e)
 	setupRouters(e, selectedModels(e))
+	restartHelperWatch(e) // after the routers: it loads the default model once apply has ended
 	if failed > 0 {
 		sys.Warn("%d model(s) failed; run '%s models' again to resume", failed, sys.ProgName())
 	}

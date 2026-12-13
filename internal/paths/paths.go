@@ -29,6 +29,9 @@ const (
 	// EvalProgress is written while llm-provision eval runs: its process id, then what it is doing (the models
 	// menu shows it).
 	EvalProgress = EvalDir + "/progress"
+	// ApplyMark is written while models --apply runs (its process id): llm-helper loads no model until it is gone, so
+	// Lemonade is not busy loading the default model while apply registers models and routers.
+	ApplyMark = "/run/llm-provision-models-apply"
 	BinPath      = "/usr/local/sbin/llm-provision"
 	ConfigFile   = "/etc/llm-provision/config.yaml"
 	LogPath      = "/var/log/llm-provisioner.log"
