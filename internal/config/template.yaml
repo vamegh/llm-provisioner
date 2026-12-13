@@ -38,8 +38,8 @@ egpu: "auto"
 # the tool then only prints the parameter for you to add yourself.
 skip_cmdline: false
 
-# true = move to the newest kernel, Mesa and AMD GPU firmware (Debian: from
-# trixie-backports). Recommended for Strix Halo.
+# true = a newer kernel, Mesa and AMD GPU firmware (Debian: from trixie-backports). Recommended for
+# Strix Halo. Setup Apply installs them once; setup Update moves them to newer versions.
 kernel_upgrade: true
 
 # PCI device ids (vendor 1002, hex, space separated) that are the Strix Halo
@@ -109,17 +109,19 @@ ssh_harden: false
 # Install the ROCm packages and build llama.cpp with HIP. false = Vulkan only.
 rocm: true
 
-# ROCm series on Debian: "latest" or a quoted version such as "10.2".
+# ROCm series on Debian: "latest" or a quoted version such as "10.2". "latest" is the newest series when
+# ROCm is first installed; Apply keeps the installed series, setup Update moves to a newer one.
 rocm_series: "latest"
 
 # How llama.cpp is obtained.
-#   source  build the newest upstream tag here (ROCm + Vulkan)
+#   source  build an upstream tag here (ROCm + Vulkan)
 #   aur     CachyOS: AUR package
 #   system  use the distribution package
 #   none    do not install llama.cpp
 llamacpp: "source"
 
-# Tag to build instead of the newest, for example "b12805". "latest" = newest.
+# Tag to build, for example "b12805". "latest" = the newest tag when llama.cpp is first built and on
+# setup Update; Apply keeps the installed build (it builds again only when the GPU targets change).
 llamacpp_ref: "latest"
 
 # GPU architectures to compile for. "auto" = the iGPU plus the external GPU,
@@ -184,7 +186,7 @@ trusted_publishers:
 # its Update button adds new models. You can also edit it by hand.
 #
 # Fields of an entry:
-#   id              short name used by the tool
+#   id              the model's name: in the tool, in Lemonade (user.<id>) and in OpenCode
 #   description     shown in the menu
 #   type            chat (default) | stt (speech to text) | tts (voice) | embedding | rerank | audio
 #   family          the base model family (Qwen, DeepSeek, ...); abliterated and other builds of a model
@@ -193,7 +195,6 @@ trusted_publishers:
 #                   (a model that is installed and set to false is deleted)
 #   disk            system (default) | data (the second disk, see data_disk). Changing it moves the model.
 #   context_size    context in tokens; 0 or missing = options.ctx (the recommended value)
-#   lemonade_name   the model's name in Lemonade (and in OpenCode)
 #   source          owner/repo:VARIANT on Hugging Face; VARIANT = a folder (UD-Q4_K_XL), a file
 #                   name, or part of a file name (Q4_K_M). mmproj = the vision file in that repo.
 #   hf              instead of source, for repos with an unusual layout: hf.files (repo, dir,
@@ -233,8 +234,8 @@ trusted_publishers:
 #                     voice   text to speech: a tts model id or none (default: the installed one)
 #                     stt     speech to text: an stt model id or none (default: the installed one)
 #                   Clients call the main helper as user.Helper; llm-helper points it at the loaded model's.
-#   default         true = the default chat model: loaded after every Lemonade start, and the model OpenCode
-#                   (llm-client) and DeepSeek Harness start with; only one ([D] in INST of the models menu).
+#   default         true = the default chat model: loaded after every Lemonade start; OpenCode (llm-client) and
+#                   DeepSeek Harness start with it through the router user.Default. Only one ([D] in INST).
 #   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
 #                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
 #   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
@@ -249,7 +250,6 @@ model_catalog:
     family: Qwen
     install: true
     source: unsloth/Qwen3.8-Flash-Next-GGUF:UD-Q4_K_XL
-    lemonade_name: Qwen3.8-Flash-Next-GGUF-UD-Q4_K_XL
     mmproj: mmproj-BF16.gguf
     size_gb: 112
     ram_gib: 112
@@ -292,7 +292,6 @@ model_catalog:
     family: Qwen
     install: false
     source: unsloth/Qwen3.8-Flash-Next-GGUF:UD-IQ4_XS
-    lemonade_name: Qwen3.8-Flash-Next-GGUF-UD-IQ4_XS
     mmproj: mmproj-BF16.gguf
     size_gb: 94
     ram_gib: 96
@@ -319,7 +318,6 @@ model_catalog:
     family: Qwen
     install: true
     source: unsloth/Qwen3.8-27B-GGUF:Qwen3.8-27B-UD-Q4_K_XL.gguf
-    lemonade_name: Qwen3.8-27B-GGUF
     mmproj: mmproj-F16.gguf
     size_gb: 19
     ram_gib: 36
@@ -366,7 +364,6 @@ model_catalog:
     type: chat
     family: Qwen
     install: false
-    lemonade_name: Qwen4-35B-A3B-UD-Q4_K_XL
     hf:
       files:
         - repo: unsloth/Qwen4-35B-A3B-GGUF
@@ -425,7 +422,6 @@ model_catalog:
     type: chat
     family: Qwen
     install: false
-    lemonade_name: Qwen4-35B-A3B-UD-Q8_K_XL
     hf:
       files:
         - repo: unsloth/Qwen4-35B-A3B-GGUF
@@ -485,7 +481,6 @@ model_catalog:
     family: gpt-oss
     install: false
     source: unsloth/gpt-oss-20b-GGUF:Q4_K_M
-    lemonade_name: gpt-oss-20b-GGUF
     size_gb: 12
     ram_gib: 16
     kv_gib_per_100k: 2.3
@@ -529,7 +524,6 @@ model_catalog:
     family: GLM
     install: false
     source: unsloth/GLM-5.3-Flash-GGUF:UD-Q2_K_XL
-    lemonade_name: GLM-5.3-Flash-GGUF-UD-Q2_K_XL
     mmproj: mmproj-BF16.gguf
     size_gb: 109
     ram_gib: 112
@@ -575,7 +569,6 @@ model_catalog:
     family: Gemma
     install: false
     source: unsloth/gemma-4-31B-it-GGUF:UD-Q4_K_XL
-    lemonade_name: gemma-4-31B-it-GGUF-UD-Q4_K_XL
     mmproj: mmproj-BF16.gguf
     size_gb: 20
     ram_gib: 42
@@ -621,7 +614,6 @@ model_catalog:
     family: gpt-oss
     install: false
     source: unsloth/gpt-oss-120b-GGUF:Q4_K_M
-    lemonade_name: gpt-oss-120b-GGUF
     size_gb: 63
     ram_gib: 72
     kv_gib_per_100k: 3.4
@@ -665,7 +657,6 @@ model_catalog:
     type: chat
     family: DeepSeek
     install: false
-    lemonade_name: DeepSeek-V4.1-Flash-Coder-IQ2_XXS
     hf:
       files:
         - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder-GGUF
@@ -720,7 +711,6 @@ model_catalog:
     family: Mistral
     install: false
     source: unsloth/Mistral-Small-4-119B-2603-GGUF:UD-Q4_K_XL
-    lemonade_name: Mistral-Small-4-119B-2603-GGUF-UD-Q4_K_XL
     mmproj: mmproj-BF16.gguf
     size_gb: 75
     ram_gib: 94
@@ -759,7 +749,6 @@ model_catalog:
     family: Qwen
     install: false
     source: unsloth/Qwen3.5-122B-A10B-GGUF:UD-Q4_K_XL
-    lemonade_name: Qwen3.5-122B-A10B-GGUF
     mmproj: mmproj-F16.gguf
     size_gb: 78
     ram_gib: 81
@@ -785,7 +774,6 @@ model_catalog:
     family: Qwen
     install: false
     source: unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF:Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf
-    lemonade_name: Qwen3-Coder-30B-A3B-Instruct-GGUF
     size_gb: 19
     ram_gib: 44
     kv_gib_per_100k: 9.2
@@ -809,7 +797,6 @@ model_catalog:
     family: DeepSeek
     install: false
     source: unsloth/DeepSeek-V4-Flash-GGUF:UD-IQ3_S
-    lemonade_name: DeepSeek-V4-Flash-GGUF-UD-IQ3_S
     size_gb: 117
     ram_gib: 116
     kv_gib_per_100k: 1.03
@@ -848,7 +835,6 @@ model_catalog:
     family: DeepSeek
     install: false
     source: unsloth/DeepSeek-V4-Flash-GGUF:UD-IQ3_XXS
-    lemonade_name: DeepSeek-V4-Flash-GGUF-UD-IQ3_XXS
     size_gb: 103
     ram_gib: 109
     kv_gib_per_100k: 1.03
@@ -870,7 +856,6 @@ model_catalog:
     type: chat
     family: DeepSeek
     install: false
-    lemonade_name: DeepSeek-V4.1-Flash-IQ1_M
     hf:
       files:
         - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF
@@ -922,7 +907,6 @@ model_catalog:
     type: chat
     family: DeepSeek
     install: false
-    lemonade_name: DeepSeek-V4.1-Flash-IQ2_XXS
     hf:
       files:
         - repo: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF
@@ -961,7 +945,6 @@ model_catalog:
     type: chat
     family: Hunyuan
     install: false
-    lemonade_name: Hy4-Flash-Maya-L-IQ4_XS
     hf:
       files:
         - repo: peasantsmith/Hy4-Flash-Maya-GGUF
@@ -991,7 +974,6 @@ model_catalog:
     type: chat
     family: Qwen
     install: true
-    lemonade_name: Qwen3.8-Flash-Next-ABLITERATED-UNCENSORED-UD-Q4_K_XL
     hf:
       files:
         - repo: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF
@@ -1042,7 +1024,6 @@ model_catalog:
     type: chat
     family: Qwen
     install: false
-    lemonade_name: Qwen3.8-Flash-Next-ABLITERATED-UNCENSORED-UD-IQ4_XS
     hf:
       files:
         - repo: huihui-ai/Huihui-Qwen3.8-Flash-Next-abliterated-v2-GGUF
@@ -1076,7 +1057,6 @@ model_catalog:
     type: chat
     family: Qwen
     install: false
-    lemonade_name: Qwen3.8-27B-ABLITERATED-UNCENSORED-UD-IQ4_XS
     hf:
       files:
         - repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF
@@ -1132,7 +1112,6 @@ model_catalog:
       - vision
       - tools
     source: unsloth/Qwen3.5-4B-MTP-GGUF:Qwen3.5-4B-UD-Q4_K_XL.gguf
-    lemonade_name: Qwen3.5-4B-MTP
     mmproj: mmproj-F16.gguf
     size_gb: 4
     ram_gib: 8

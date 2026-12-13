@@ -31,7 +31,7 @@ func TestPlanFolderVariant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.files) != 3 || p.main != "/R/M-Q4/UD-Q4_K_XL/M-UD-Q4_K_XL-00001-of-00002.gguf" || p.mmproj != "/R/M-Q4/mmproj-BF16.gguf" {
+	if len(p.files) != 3 || p.main != "/R/x/UD-Q4_K_XL/M-UD-Q4_K_XL-00001-of-00002.gguf" || p.mmproj != "/R/x/mmproj-BF16.gguf" {
 		t.Fatalf("got %d files, main %s, mmproj %s", len(p.files), p.main, p.mmproj)
 	}
 }
@@ -115,7 +115,7 @@ func TestFailedInstallIsRecorded(t *testing.T) {
 	e.O.DataMount, e.O.Port = dir, 1 // port 1: nothing answers, register fails
 	hfCache["t/r"] = []hfFile{{"file", "M-Q4.gguf", 5}}
 	m := config.Model{ID: "t", LemonadeName: "M", Source: "t/r:Q4", Disk: "data"}
-	f := filepath.Join(dir, "models", "M", "M-Q4.gguf")
+	f := filepath.Join(dir, "models", "t", "M-Q4.gguf")
 	os.MkdirAll(filepath.Dir(f), 0755)
 	os.WriteFile(f, []byte("12345"), 0644) // already downloaded: no network needed
 	os.WriteFile(f+".part", []byte("1"), 0644)
@@ -127,7 +127,7 @@ func TestFailedInstallIsRecorded(t *testing.T) {
 	}
 	e.O.Catalog = []config.Model{m}
 	removeFiles(e, "t", recordedFiles("t"), filepath.Join(dir, "models"))
-	if _, err := os.Stat(filepath.Join(dir, "models", "M")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "models", "t")); err == nil {
 		t.Error("files left behind after delete")
 	}
 }
@@ -204,5 +204,51 @@ func TestPlanNestedVariant(t *testing.T) {
 	p, err = planFiles(testEnv(), config.Model{ID: "n", Source: "o/n:ISTA-DASLab/IQ3_S"}, "/R")
 	if err != nil || len(p.files) != 2 || p.main != "/R/n/ISTA-DASLab/Q-RCO-IQ3_S-00001-of-00002.gguf" {
 		t.Fatalf("named: %v %d %s", err, len(p.files), p.main)
+	}
+}
+
+// A source: model registered under an older name moves to the folder of its id (no download) on apply.
+func TestMoveToNewName(t *testing.T) {
+	dir := t.TempDir()
+	sys.StatePath = filepath.Join(dir, "state.json")
+	e := testEnv()
+	r := filepath.Join(dir, "models")
+	old := filepath.Join(r, "Old-Q4", "Q4", "m.gguf")
+	os.MkdirAll(filepath.Dir(old), 0755)
+	os.WriteFile(old, []byte("x"), 0644)
+	record("pub-m", "system", []string{old})
+	sys.StateSet("lemonade_name:pub-m", "Old-Q4")
+	m := config.Model{ID: "pub-m", Source: "pub/r:Q4"}
+	moveToNewName(e, m, r)
+	nf := filepath.Join(r, "pub-m", "Q4", "m.gguf")
+	if !sys.FileExists(nf) || recordedFiles("pub-m")[0] != nf {
+		t.Fatalf("not moved: %v", recordedFiles("pub-m"))
+	}
+	if _, err := os.Stat(filepath.Join(r, "Old-Q4")); err == nil {
+		t.Error("old folder left behind")
+	}
+	hf := config.Model{ID: "pub-h", HF: &config.HFSpec{}} // hf: models keep their folder
+	record("pub-h", "system", []string{filepath.Join(r, "Old-H", "h.gguf")})
+	sys.StateSet("lemonade_name:pub-h", "Old-H")
+	moveToNewName(e, hf, r)
+	if recordedFiles("pub-h")[0] != filepath.Join(r, "Old-H", "h.gguf") {
+		t.Fatal("hf model moved")
+	}
+}
+
+// models --apply on an installed model needs no network: a source: model registered under an older name moves to
+// the folder of its id and registers from its recorded files; a model with a file missing is placed again.
+func TestKeepModel(t *testing.T) {
+	dir := t.TempDir()
+	sys.StatePath = filepath.Join(dir, "state.json")
+	e := testEnv()
+	e.O.DryRun = false
+	old := filepath.Join(dir, "no-such-folder", "Old", "m.gguf")
+	m := config.Model{ID: "pub-m", Source: "pub/r:Q4"}
+	record("pub-m", "system", []string{old})
+	sys.StateSet("lemonade_name:pub-m", "Old")
+	sys.StateSet("model_ckpt:pub-m", `{"main":"`+old+`"}`)
+	if done, err := keepModel(e, m, nil); done || err != nil { // the file is not there: placed again
+		t.Fatalf("missing file: done %v err %v", done, err)
 	}
 }

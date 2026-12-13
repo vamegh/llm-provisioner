@@ -199,8 +199,11 @@ func main() {
 		dry = dry || a == "--dry-run"
 	}
 	config.MigrateIDs(o.ConfigFile, paths.EvalDir, dry) // once: model ids with the publisher
-	config.MigrateLemonadeNames(o.ConfigFile, dry)      // two publishers' builds with one Lemonade name
+	config.MigrateNamesToIDs(o.ConfigFile, dry)         // the Lemonade name is the id (lemonade_name removed)
 	config.Load(o, o.ConfigFile)
+	if !dry {
+		models.FillKV(o) // kv_gib_per_100k of installed models from their GGUF header
+	}
 	config.ParseFlags(o, args)
 	config.Validate(o)
 	sys.SetMode(o.DryRun, false)

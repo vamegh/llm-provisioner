@@ -128,6 +128,11 @@ func Install(e *env.Env) {
 		sys.Warn("dsh runs as your normal user: run setup with sudo from that account (no sudo user found); skipped")
 		return
 	}
+	if !e.O.Updating && Version() != "" && sys.FileExists(dshBin) { // Apply keeps the installed release
+		sys.OK("dsh %s installed (newer releases: setup --update)", Version())
+		finishInstall(e, u)
+		return
+	}
 	tag, ver, err := newestTag()
 	if err != nil {
 		if Version() != "" {
@@ -170,6 +175,11 @@ func Install(e *env.Env) {
 		pruneOld(e, "/opt/dsh-*", DshLink)
 		sys.OK("dsh %s installed in %s (active: %s)", ver, dest, DshLink)
 	}
+	finishInstall(e, u)
+}
+
+// finishInstall sets up dsh's directories, profile and service (Apply and Update).
+func finishInstall(e *env.Env, u string) {
 	sys.StateSet("dsh_user", u)
 	group := sys.Out("id", "-gn", u)
 	for _, d := range []string{Home(u), Workspaces(u), filepath.Dir(patchFile(u))} {
@@ -329,8 +339,13 @@ func apiKey() string {
 
 const mcpRow = "mcp-server-lemonade"
 
-// profileText returns the patch file with the managed parts replaced: the llm-pi-ai row's provider "lemonade" and
-// an inserted MCP server row. Everything else in cur stays.
+// defaultRow is dsh's default-model row (dsh-base sets deepseek-official; this profile row wins over it, and dsh's
+// model picker writes it too).
+const defaultRow = "agent-default-model"
+
+// profileText returns the patch file with the managed parts replaced: the llm-pi-ai row's provider "lemonade", an
+// inserted MCP server row and, when the server has user.Default, dsh's default model (agent-default-model:
+// lemonade / user.Default; a model picked in dsh lasts until the next models run). Everything else in cur stays.
 func profileText(cur string, port int, list []models.AgentModel, key string) (string, error) {
 	var doc []map[string]any
 	if strings.TrimSpace(cur) != "" {
@@ -340,7 +355,8 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	var ms []map[string]any
-	sort.Slice(list, func(i, j int) bool { // the default model first, then by name
+	list = append([]models.AgentModel(nil), list...) // sorted below: the caller's list stays as it is
+	sort.Slice(list, func(i, j int) bool {           // the default model first, then by name
 		if list[i].Default != list[j].Default {
 			return list[i].Default
 		}
@@ -361,8 +377,19 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 		"models":    ms,
 	}
 	var out []map[string]any
-	donePI := false
+	donePI, doneDef := false, false
+	hasDefault := false
+	for _, m := range list {
+		hasDefault = hasDefault || m.ID == models.DefaultRouter
+	}
+	defRow := map[string]any{"id": defaultRow, "name": "@deepseek-ai/dsh-agent-default-model",
+		"config": map[string]any{"provider": "lemonade", "model": models.DefaultRouter}}
 	for _, row := range doc {
+		if row["id"] == defaultRow && hasDefault {
+			out = append(out, defRow)
+			doneDef = true
+			continue
+		}
 		if ins, ok := row["insert"].([]any); ok { // drop our earlier MCP row, keep other inserted rows
 			var keep []any
 			for _, r := range ins {
@@ -394,6 +421,9 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 	}
 	if !donePI {
 		out = append(out, map[string]any{"id": "llm-pi-ai", "config": map[string]any{"providers": map[string]any{"lemonade": provider}}})
+	}
+	if hasDefault && !doneDef {
+		out = append(out, defRow)
 	}
 	mcp := map[string]any{"serverName": "lemonade", "transport": "streamable-http", "url": base + "/mcp"}
 	if key != "" {

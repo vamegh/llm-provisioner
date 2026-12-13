@@ -42,6 +42,10 @@ func Install(e *env.Env) {
 	if fw := firmware(); fw != "" && sys.VersionLess(fw, minFirmware) {
 		sys.Warn("NPU firmware %s is older than %s, which FastFlowLM needs: update the firmware (setup, Packages), then reboot", fw, minFirmware)
 	}
+	if !e.O.Updating && lemonade.BackendInstalled(e, Backend) {
+		sys.OK("Lemonade's %s backend installed (newer versions: setup --update)", Backend)
+		return
+	}
 	if e.O.DryRun {
 		sys.Dry("lemonade backends install %s", Backend)
 		return

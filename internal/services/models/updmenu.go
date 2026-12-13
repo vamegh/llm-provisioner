@@ -134,6 +134,7 @@ type hubState struct {
 
 type hubChangedMsg struct {
 	changed []Changed
+	warn    string // shown in the message line (printing would break the screen)
 }
 type hubListMsg struct {
 	gen  int
@@ -157,7 +158,7 @@ func (m *menu) openHub() (tea.Model, tea.Cmd) {
 	m.hub.screen, m.hub.checked = uHome, false
 	m.md = mdUpdate
 	e := m.e
-	return m, func() tea.Msg { return hubChangedMsg{ChangedModels(e)} }
+	return m, func() tea.Msg { c, w := ChangedModels(e); return hubChangedMsg{c, w} }
 }
 
 // closeHub leaves the Update menu: the ticked builds are added to the models menu.
@@ -289,9 +290,12 @@ func (m *menu) onHubMsg(msg tea.Msg) tea.Cmd {
 	switch k := msg.(type) {
 	case hubChangedMsg:
 		h.checked = true
+		if k.warn != "" {
+			m.msg = k.warn
+		}
 		m.upd, m.updCur, m.updSel = nil, 0, map[int]bool{}
 		for _, c := range k.changed {
-			if !c.Unknown {
+			if !c.Unknown && c.Model.Recipe != "flm" { // the NPU model is not checked: a re-pull only when ticked
 				m.updSel[len(m.upd)] = true
 			}
 			m.upd = append(m.upd, c)
@@ -840,11 +844,11 @@ func (m *menu) homeLines() []string {
 			default:
 				n := 0
 				for _, c := range m.upd {
-					if !c.Unknown {
+					if !c.Unknown && c.Model.Recipe != "flm" {
 						n++
 					}
 				}
-				t += stVal.Render(fmt.Sprintf("   %d with changed files", n))
+				t += stVal.Render(fmt.Sprintf("   %d with newer files", n))
 			}
 			l = append(l, sel(i == h.homeCur, t), "", "  "+stHead.Render("New models from Hugging Face")+stDim.Render("  (that fit this machine)"))
 			continue
@@ -1053,7 +1057,7 @@ func (m *menu) hubHelp() (string, string) {
 	case uHome:
 		switch it := m.homeItems()[h.homeCur]; it {
 		case "changed":
-			return "Help: UPDATE INSTALLED", "The installed models whose files changed on Hugging Face since they were downloaded. Enter shows them (ticked); Enter there downloads the changed files (a file is replaced only when its new copy is complete) and registers the models again."
+			return "Help: UPDATE INSTALLED", "The installed models with newer files: files changed on Hugging Face since they were downloaded, and, for the models Lemonade downloaded (speech, vLLM), a newer version in Lemonade's registry. Lemonade does not check the NPU model: it is listed unticked, so it can be pulled again (the whole model). Enter shows them (ticked); Enter there downloads the newer files of the ticked ones (a file is replaced only when its new copy is complete) and registers the models again. Apply never does this."
 		case "safe":
 			return "Help: SAFE LIST", "On: new models are listed only from the ticked publishers of the safe list. Off: from every publisher on Hugging Face. Enter switches it; it is saved in the config file (publisher_safe_list)."
 		case "pubs":

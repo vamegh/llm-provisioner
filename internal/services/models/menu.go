@@ -829,7 +829,14 @@ func (m *menu) setCtx(n int) {
 		if _, set := pickSet(m.e, *r, modelOpts(m.e, *r)); set == setNever {
 			m.msg = fmt.Sprintf("about %d GiB needed at this context, more than the %d GiB this machine can give: it may fail to load", int(memAt(*r, n)+0.999), bestLimit(m.e))
 		}
+	} else if n > r.Options.Ctx {
+		m.msg = kvUnknownMsg(*r, n)
 	}
+}
+
+// kvUnknownMsg warns that the memory of a model without kv_gib_per_100k is unknown above its recommended context.
+func kvUnknownMsg(r config.Model, n int) string {
+	return fmt.Sprintf("%s: the memory at %s tokens is unknown (no KV figure; ram_gib %d GiB is for %s tokens): it may fail to load", r.ID, ctxStr(n), r.RAMGiB, ctxStr(r.Options.Ctx))
 }
 
 func (m *menu) openInput(kind, val string) {
@@ -1905,7 +1912,7 @@ func (m *menu) applyLines() []string {
 func (m *menu) updateLines() []string {
 	l := []string{""}
 	if len(m.upd) > 0 {
-		l = append(l, "  "+stHead.Render("Installed models with changed files"))
+		l = append(l, "  "+stHead.Render("Installed models with newer files"))
 	}
 	line := func(i int, t string) {
 		mark := check(m.updSel[i])
@@ -1919,10 +1926,13 @@ func (m *menu) updateLines() []string {
 		}
 	}
 	for i, c := range m.upd {
-		if c.Unknown {
-			line(i, stDim.Render(fmt.Sprintf("%-22s cannot check (downloaded before file ids were recorded)", c.Model.ID)))
-		} else {
-			line(i, fmt.Sprintf("%-22s %d of %d files changed (%.1f GB)", c.Model.ID, c.Files, c.Of, c.GB))
+		switch {
+		case c.Unknown:
+			line(i, stDim.Render(fmt.Sprintf("%-34s cannot check (downloaded before file ids were recorded)", c.Model.ID)))
+		case c.Note != "":
+			line(i, fmt.Sprintf("%-34s %s", c.Model.ID, c.Note))
+		default:
+			line(i, fmt.Sprintf("%-34s %d of %d files changed (%.1f GB)", c.Model.ID, c.Files, c.Of, c.GB))
 		}
 	}
 	if len(m.upd) == 0 {
@@ -2089,7 +2099,7 @@ func (m *menu) helpInst(r config.Model) string {
 	b.WriteString("Install: the model is downloaded from Hugging Face and set up in Lemonade when you apply. Unticking an installed model deletes its files and its Lemonade entry when you apply.\n\n")
 	switch d := recordedDisk(r.ID); {
 	case d != "":
-		b.WriteString("Now: " + stOK.Render("installed") + " on the " + d + " disk, Lemonade name " + stVal.Render("user."+name(r)) + "\n")
+		b.WriteString("Now: " + stOK.Render("installed") + " on the " + d + " disk, Lemonade name " + stVal.Render(lemonadeID(r)) + "\n")
 	default:
 		b.WriteString("Now: " + stDim.Render("not installed") + "\n")
 	}
@@ -2117,7 +2127,7 @@ func (m *menu) helpModel(r config.Model) string {
 	default:
 		fmt.Fprintf(&b, "Publisher: %s (huggingface.co/%s)\n", stVal.Render(p), p)
 	}
-	fmt.Fprintf(&b, "Family:   %s\nType:     %s\nLemonade: %s\n", stVal.Render(famOf(r)), stVal.Render(typeLabel[typeOf(r)]), stVal.Render("user."+name(r)))
+	fmt.Fprintf(&b, "Family:   %s\nType:     %s\nLemonade: %s\n", stVal.Render(famOf(r)), stVal.Render(typeLabel[typeOf(r)]), stVal.Render(lemonadeID(r)))
 	if src := r.Source; src != "" {
 		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render(src))
 	} else if repo := repoOf(r); repo != "" {
@@ -2141,7 +2151,7 @@ func (m *menu) helpModel(r config.Model) string {
 		b.WriteString(stOK.Render("[D] Default model: loaded after every Lemonade start (not pinned: another model can replace it); OpenCode (llm-client) and DeepSeek Harness start with it.") + "\n")
 	}
 	if typeOf(r) == "chat" && !r.Has("vision") {
-		b.WriteString(stDim.Render("No vision: image requests go to its vision helper (HELPER) through a Lemonade router, user."+name(r)+"-Vision.") + "\n")
+		b.WriteString(stDim.Render("No vision: image requests go to its vision helper (HELPER) through a Lemonade router, "+routerName(r)+".") + "\n")
 	}
 	if r.Eval != nil {
 		fmt.Fprintf(&b, "Eval:     %s\n", stVal.Render(r.Eval.Summary()))
@@ -2226,6 +2236,10 @@ func (m *menu) helpRAM(r config.Model) string {
 	}
 	set := m.fit(r)
 	b.WriteString("\nResult: " + m.setStyle(set).Render(m.setName(set)) + "\n")
+	if n := m.splitNote(r); n != "" {
+		b.WriteString(n + "\n")
+	}
+
 	b.WriteString(stDim.Render("\nThe numbers are estimates from our tests and the GGUF header; a long real prompt needs a little more."))
 	return b.String()
 }
@@ -2264,6 +2278,9 @@ func (m *menu) helpCtx(r config.Model) string {
 		fmt.Fprintf(&b, "Every 100k tokens add %s.\n", stVal.Render(fmt.Sprintf("%.1f GiB", r.KVGiBPer100k)))
 		if one := maxCtx(r, limitOne(m.e)); set == setBoth && one > 0 {
 			b.WriteString(stWarn.Render(fmt.Sprintf("Above %s it runs on both GPUs (layer split). %s or less keeps the second GPU free.", ctxStr(one), ctxStr(one))) + "\n")
+		}
+		if n := m.splitNote(r); n != "" {
+			b.WriteString(n + "\n")
 		}
 	} else {
 		b.WriteString(stDim.Render("No KV figure for this model: the memory shown does not change with the context.") + "\n")
@@ -2407,12 +2424,12 @@ func (m *menu) helpReserve() string {
 
 func (m *menu) helpApply() string {
 	add, move, del, ctx := m.changes()
-	return fmt.Sprintf("Apply: shows the list of changes, then on OK leaves the menu and runs them: %s downloads, %s moves, %s deletions, %s context changes. The choices are saved in the config file.\n\nDownloads resume when they are interrupted: run the menu again.",
+	return fmt.Sprintf("Apply: shows the list of changes, then on OK leaves the menu and runs them: %s downloads, %s moves, %s deletions, %s context changes. The choices are saved in the config file.\n\nApply only does what you changed: models already installed are not downloaded again or checked for newer files (that is Update, Update installed models). Downloads resume when they are interrupted: run the menu again.",
 		stOK.Render(strconv.Itoa(len(add))), stMove.Render(strconv.Itoa(len(move))), stBad.Render(strconv.Itoa(len(del))), stVal.Render(strconv.Itoa(len(ctx))))
 }
 
 func (m *menu) helpUpdateButton() string {
-	return "Update: the installed models whose files changed on Hugging Face (they are updated when you confirm), and new models from Hugging Face by kind: llama.cpp (GGUF), vLLM, speech to text, voice. Each list shows the most downloaded models that fit this machine, with their publishers; a model you choose is added to this menu (not installed). The publisher safe list is set there too.\n\nA model the installed llama.cpp cannot load is marked; build a newer llama.cpp with Update in sudo llm-provision setup."
+	return "Update: newer versions of the installed models (files changed on Hugging Face; for the models Lemonade downloaded, a newer version in its registry; the NPU model can only be pulled again), updated when you confirm, and new models from Hugging Face by kind: llama.cpp (GGUF), vLLM, speech to text, voice. Each list shows the most downloaded models that fit this machine, with their publishers; a model you choose is added to this menu (not installed). The publisher safe list is set there too.\n\nA model the installed llama.cpp cannot load is marked; build a newer llama.cpp with Update in sudo llm-provision setup."
 }
 
 func (m *menu) helpUpdateItem() string {
@@ -2420,6 +2437,9 @@ func (m *menu) helpUpdateItem() string {
 		c := m.upd[m.updCur]
 		if c.Unknown {
 			return hdr(c.Model.ID) + "\n\nThis model was downloaded before the tool recorded the Hugging Face file ids, so a change cannot be detected."
+		}
+		if c.Note != "" {
+			return hdr(c.Model.ID) + "\n\nLemonade downloaded this model: " + c.Note + ". Update runs lemonade pull for it."
 		}
 		return fmt.Sprintf("%s\n\n%d of its %d files changed on Hugging Face since the download (%.1f GB). Update downloads only those files and registers the model again.", hdr(c.Model.ID), c.Files, c.Of, c.GB)
 	}

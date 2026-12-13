@@ -4,7 +4,6 @@ package config
 // repo ("lemonade" for models from Lemonade's own registry). Older config files are renamed once (MigrateIDs).
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -67,99 +66,71 @@ func buildKey(m Model) string {
 	return ""
 }
 
-// MigrateLemonadeNames gives every entry whose Lemonade name another entry (another publisher's build) uses too a
-// name with its publisher in front, so neither overwrites the other in Lemonade. The model's files move to the
-// folder of the new name on the same disk (no download); `models --apply` registers the new names. It returns true
-// when the config changed. Only as root, not in a dry run.
-func MigrateLemonadeNames(path string, dryRun bool) bool {
+// MigrateNamesToIDs drops the lemonade_name lines of an older config file: the Lemonade name of every model is
+// now its id (user.<id>). Installed models keep the name they are registered under in the state file
+// (lemonade_name:<id>, recorded here when an older version did not); the next models --apply registers them under
+// the id, moves the files of source: models to the folder of the new name (same disk, no download) and removes the
+// old Lemonade entry. It returns true when the config changed. Only as root, not in a dry run.
+func MigrateNamesToIDs(path string, dryRun bool) bool {
 	if dryRun || os.Geteuid() != 0 {
 		return false
 	}
 	b, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || !nameLineRe.Match(b) {
 		return false
 	}
 	var s Settings
 	if yaml.Unmarshal(dropObsolete(b), &s) != nil {
 		return false
 	}
-	users := map[string][]Model{}
+	n := 0
 	for _, m := range s.ModelCatalog {
-		if m.LemonadeName != "" && m.Pull == "" {
-			users[m.LemonadeName] = append(users[m.LemonadeName], m)
-		}
-	}
-	ren := map[string]string{} // id -> new Lemonade name
-	for n, l := range users {
-		if len(l) < 2 {
+		if m.Pull != "" || sys.StateGet("model_disk:"+m.ID) == "" {
 			continue
 		}
-		for _, m := range l {
-			if p := Publisher(m); p != "" && !strings.HasPrefix(n, p+"-") {
-				ren[m.ID] = p + "-" + n
-			}
+		if sys.StateGet("lemonade_name:"+m.ID) == "" {
+			sys.StateSet("lemonade_name:"+m.ID, oldLemonadeName(m))
+		}
+		if sys.StateGet("lemonade_name:"+m.ID) != m.ID {
+			n++
 		}
 	}
-	if len(ren) == 0 {
-		return false
-	}
-	lines := strings.Split(string(b), "\n")
-	idLine := regexp.MustCompile(`^  - id: (\S+)\s*$`)
-	nameLine := regexp.MustCompile(`^    lemonade_name: `)
-	cur := ""
-	for i, l := range lines {
-		if m := idLine.FindStringSubmatch(l); m != nil {
-			cur = m[1]
-		} else if n, ok := ren[cur]; ok && nameLine.MatchString(l) {
-			lines[i] = "    lemonade_name: " + n
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if nameLineRe.MatchString(l) || strings.HasPrefix(l, "#   lemonade_name ") {
+			continue
 		}
+		out = append(out, l)
 	}
 	sys.Backup(path)
-	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(strings.Join(out, "\n")), 0644); err != nil {
 		sys.Die("cannot write %s: %v", path, err)
 	}
-	for _, l := range users {
-		for _, m := range l {
-			if n, ok := ren[m.ID]; ok {
-				moveModelFiles(m.ID, m.LemonadeName, n)
-				fmt.Printf("[info]  %s: Lemonade name %s -> %s (another publisher's build had the same name); run: sudo llm-provision models --apply\n", m.ID, m.LemonadeName, n)
-			}
-		}
+	fmt.Printf("[info]  the Lemonade name of every model is now its id (user.<id>); lemonade_name removed from %s (backup kept)\n", path)
+	if n > 0 {
+		fmt.Printf("[info]  %d installed model(s) get the new name on: sudo llm-provision models --apply (no download; then re-run llm-client)\n", n)
 	}
 	return true
 }
 
-// moveModelFiles moves a model's recorded files from the folder of its old Lemonade name to the new one (same disk)
-// and records the new paths.
-func moveModelFiles(id, oldName, newName string) {
-	var files []string
-	_ = json.Unmarshal([]byte(sys.StateGet("model_files:"+id)), &files)
-	seg := "/" + oldName + "/"
-	var out []string
-	for _, f := range files {
-		i := strings.Index(f, seg)
-		if i < 0 {
-			out = append(out, f)
-			continue
-		}
-		nf := f[:i] + "/" + newName + "/" + f[i+len(seg):]
-		_ = os.MkdirAll(filepath.Dir(nf), 0755)
-		if err := os.Rename(f, nf); err != nil && !sys.FileExists(nf) {
-			fmt.Printf("[warn]  %s: could not move %s (%v); it is downloaded again on apply\n", id, f, err)
-		}
-		out = append(out, nf)
-		for d := filepath.Dir(f); strings.HasSuffix(d+"/", seg) || strings.Contains(d+"/", seg); d = filepath.Dir(d) {
-			if os.Remove(d) != nil { // stops at a folder that is not empty (another model's files)
-				break
-			}
-		}
+var nameLineRe = regexp.MustCompile(`(?m)^    lemonade_name: .*$`)
+
+// oldLemonadeName is the name an older llm-provision registered a model under: lemonade_name, else the id; the
+// recommended helper's name ended in -Helper.
+func oldLemonadeName(m Model) string {
+	n := m.LemonadeName
+	if n == "" {
+		n = m.ID
 	}
-	bs, _ := json.Marshal(out)
-	sys.StateSet("model_files:"+id, string(bs))
+	n = strings.TrimSuffix(n, "-Helper")
+	if m.Helper {
+		n += "-Helper"
+	}
+	return n
 }
 
 // stateModelKeys are the state file records kept per model id.
-var stateModelKeys = []string{"model_disk", "model_files", "model_oids", "lemonade_name"}
+var stateModelKeys = []string{"model_disk", "model_files", "model_oids", "lemonade_name", "model_ckpt"}
 
 // MigrateIDs renames the models of an older config file to ids with the publisher, once: the config file (a backup
 // is kept), the state file records and the saved eval answers (evalDir). Entries that are the same Lemonade model
@@ -231,11 +202,6 @@ func MigrateIDs(path, evalDir string, dryRun bool) bool {
 				continue
 			}
 			out = append(out, m[1]+newID(m[2]))
-			for _, mm := range s.ModelCatalog { // keep the Lemonade name: it came from the id
-				if mm.ID == m[2] && mm.LemonadeName == "" && mm.Pull == "" && ren[m[2]] != "" {
-					out = append(out, "    lemonade_name: "+m[2])
-				}
-			}
 			continue
 		}
 		if skip {
@@ -299,6 +265,11 @@ func MigrateIDs(path, evalDir string, dryRun bool) bool {
 	for o, n := range ren {
 		if !dropped[o] {
 			stateRen[o] = n
+		}
+	}
+	for _, m := range s.ModelCatalog { // the name an installed model is registered under came from its old id
+		if stateRen[m.ID] != "" && m.Pull == "" && sys.StateGet("model_disk:"+m.ID) != "" && sys.StateGet("lemonade_name:"+m.ID) == "" {
+			sys.StateSet("lemonade_name:"+m.ID, oldLemonadeName(m))
 		}
 	}
 	sys.StateRenameModels(stateModelKeys, stateRen, dropped)

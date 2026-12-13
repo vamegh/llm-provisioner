@@ -202,3 +202,51 @@ func TestCatalogNumbers(t *testing.T) {
 		}
 	}
 }
+
+// The KV estimate from GGUF header keys matches the values measured on cyb3rtron (header keys of the real files).
+func TestKVPer100k(t *testing.T) {
+	rep := func(n int, f func(i int) float64) []float64 {
+		l := make([]float64, n)
+		for i := range l {
+			l[i] = f(i)
+		}
+		return l
+	}
+	b := func(c bool) float64 {
+		if c {
+			return 1
+		}
+		return 0
+	}
+	cases := []struct {
+		name string
+		meta map[string]any
+		want float64
+	}{
+		{"Qwen4-35B-A3B", map[string]any{"general.architecture": "qwen4exp", "qwen4exp.block_count": 41.0, "qwen4exp.nextn_predict_layers": 1.0,
+			"qwen4exp.attention.head_count": 16.0, "qwen4exp.attention.head_count_kv": 2.0, "qwen4exp.attention.key_length": 256.0, "qwen4exp.attention.value_length": 256.0,
+			"qwen4exp.full_attention_interval": 4.0, "qwen4exp.attention.recurrent_layers": rep(41, func(i int) float64 { return b((i+1)%4 != 0 && i != 40) }),
+			"qwen4exp.attention.indexer.head_count": 4.0, "qwen4exp.attention.compress_ratios": rep(41, func(int) float64 { return 0 })}, 1.91},
+		{"Qwen3.8-27B", map[string]any{"general.architecture": "qwen35", "qwen35.block_count": 65.0, "qwen35.nextn_predict_layers": 1.0,
+			"qwen35.attention.head_count": 24.0, "qwen35.attention.head_count_kv": 4.0, "qwen35.attention.key_length": 256.0, "qwen35.attention.value_length": 256.0,
+			"qwen35.full_attention_interval": 4.0}, 6.11},
+		{"gemma-4-31B", map[string]any{"general.architecture": "gemma4", "gemma4.block_count": 60.0, "gemma4.attention.head_count": 32.0,
+			"gemma4.attention.head_count_kv": rep(60, func(i int) float64 { return map[bool]float64{true: 4, false: 16}[i%6 == 5] }),
+			"gemma4.attention.key_length":    512.0, "gemma4.attention.value_length": 512.0, "gemma4.attention.sliding_window": 1024.0,
+			"gemma4.attention.sliding_window_pattern": rep(60, func(i int) float64 { return b(i%6 != 5) })}, 7.63},
+		{"gpt-oss-20b", map[string]any{"general.architecture": "gpt-oss", "gpt-oss.block_count": 24.0, "gpt-oss.attention.head_count": 64.0,
+			"gpt-oss.attention.head_count_kv": 8.0, "gpt-oss.attention.key_length": 64.0, "gpt-oss.attention.value_length": 64.0, "gpt-oss.attention.sliding_window": 128.0}, 2.29},
+		{"Mistral-Small-4", map[string]any{"general.architecture": "mistral4", "mistral4.block_count": 36.0, "mistral4.attention.head_count": 32.0,
+			"mistral4.attention.head_count_kv": 1.0, "mistral4.attention.key_length": 320.0, "mistral4.attention.value_length": 256.0,
+			"mistral4.attention.kv_lora_rank": 256.0, "mistral4.rope.dimension_count": 64.0}, 2.15},
+		{"DeepSeek-V4-Flash (indexer: unknown)", map[string]any{"general.architecture": "deepseek4", "deepseek4.block_count": 43.0, "deepseek4.attention.head_count_kv": 1.0,
+			"deepseek4.attention.key_length": 512.0, "deepseek4.attention.indexer.head_count": 64.0}, 0},
+		{"window without pattern: unknown", map[string]any{"general.architecture": "x", "x.block_count": 10.0, "x.attention.head_count_kv": 8.0,
+			"x.attention.key_length": 128.0, "x.attention.sliding_window": 4096.0}, 0},
+	}
+	for _, c := range cases {
+		if got := kvPer100k(c.meta); got != c.want {
+			t.Errorf("%s: %.2f, want %.2f", c.name, got, c.want)
+		}
+	}
+}

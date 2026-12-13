@@ -555,6 +555,14 @@ func (m *menu) toggleDefault() {
 		m.msg = r.ID + " is no longer the default"
 		return
 	}
+	if m.fit(*r) == setNever { // it would fail at every Lemonade start
+		need := r.RAMGiB
+		if kvKnown(*r) {
+			need = int(memAt(*r, ctxOf(*r)) + 0.999)
+		}
+		m.msg = fmt.Sprintf("%s cannot be the default: about %d GiB needed at %s tokens, more than the %d GiB this machine can give; choose a smaller context (CTX) first", r.ID, need, ctxStr(ctxOf(*r)), bestLimit(m.e))
+		return
+	}
 	if !r.Install {
 		m.toggleInstall()
 		if !r.Install {
@@ -566,6 +574,9 @@ func (m *menu) toggleDefault() {
 	}
 	r.Default = true
 	m.msg = r.ID + " becomes the default on apply: loaded after every Lemonade start; OpenCode and DeepSeek Harness start with it"
+	if !kvKnown(*r) && ctxOf(*r) > r.Options.Ctx {
+		m.msg = r.ID + " becomes the default on apply. Warning: " + kvUnknownMsg(*r, ctxOf(*r))
+	}
 	m.rebuild()
 }
 

@@ -42,6 +42,10 @@ var roleJob = map[string]string{
 // roleAbility is the ability that makes a role built in.
 var roleAbility = map[string]string{roleVision: "vision", roleVoice: "tts", roleSTT: "stt"}
 
+// routerRegister registers (or updates) a router without pulling its models: /api/v1/pull of a collection pulls
+// every component, and FastFlowLM downloads an NPU model again in full (9 GB on 2026-12-13).
+const routerRegister = "/api/v1/models/register"
+
 // HelperRouter is the fixed Lemonade name the clients call for the main helper.
 const HelperRouter = "user.Helper"
 
@@ -387,7 +391,7 @@ func helperRouterPolicy(target string) map[string]any {
 
 // pointHelper registers user.Helper again so it sends every request to target (a Lemonade id).
 func pointHelper(e *env.Env, target string) error {
-	if out, err := lemonade.Post(e, "/api/v1/pull", helperRouterPolicy(target)); err != nil {
+	if out, err := lemonade.Post(e, routerRegister, helperRouterPolicy(target)); err != nil {
 		return fmt.Errorf("register %s -> %s: %v: %s", HelperRouter, target, err, sys.FirstLines(string(out), 2))
 	}
 	sys.StateSet("helper_target", target)
@@ -422,6 +426,73 @@ func registerHelperRouter(e *env.Env, list []config.Model) {
 	}
 	sys.OK("%s registered (now -> %s; llm-helper points it at the main helper of the loaded model)", HelperRouter, target)
 }
+
+// DefaultRouter is the fixed Lemonade name the clients (OpenCode through llm-client, dsh) use as their default
+// model: a router that sends every request to the default chat model (default: true), image requests to its vision
+// helper when it has no vision. Changing the default re-points it at the next models --apply; the clients keep
+// calling user.Default.
+const DefaultRouter = "user.Default"
+
+// defaultRouterPolicy is the policy of user.Default for the default model; vision = its vision helper ("" = none:
+// the default has vision itself, or no vision helper).
+func defaultRouterPolicy(target, vision string) map[string]any {
+	if vision == "" {
+		p := helperRouterPolicy(target)
+		p["model_name"] = DefaultRouter
+		p["routing"].(map[string]any)["rules"] = []any{map[string]any{"id": "default", "match": map[string]any{"min_total_chars": 0}, "route_to": target}}
+		return p
+	}
+	return map[string]any{
+		"version": "1", "model_name": DefaultRouter, "recipe": "collection.router",
+		"components": []string{target, vision},
+		"routing": map[string]any{"candidates": []string{target, vision}, "default_model": target,
+			"rules": []any{map[string]any{"id": "images-to-vision", "match": map[string]any{"has_images": true}, "route_to": vision}}},
+	}
+}
+
+// registerDefaultRouter registers user.Default for the default chat model of the list (models set to install), or
+// deletes it when there is no default. The target is recorded in the state file (default_router).
+func registerDefaultRouter(e *env.Env, list []config.Model) {
+	d, ok := defaultChat(list)
+	if !ok {
+		if sys.StateGet("default_router") != "" {
+			if e.O.DryRun {
+				sys.Dry("lemonade delete %s (no default model)", DefaultRouter)
+				return
+			}
+			if err := lemonade.CLI("delete", DefaultRouter); err != nil {
+				sys.Warn("could not delete %s (%v)", DefaultRouter, err)
+			}
+			sys.StateSet("default_router", "")
+		}
+		return
+	}
+	target, vision := lemonadeID(d), ""
+	for _, p := range visionPairs(e, list) {
+		if p[0].ID == d.ID {
+			vision = lemonadeID(p[1])
+		}
+	}
+	pol := defaultRouterPolicy(target, vision)
+	if e.O.DryRun {
+		b, _ := json.Marshal(pol)
+		sys.Dry("register %s: %s", DefaultRouter, b)
+		return
+	}
+	if out, err := lemonade.Post(e, routerRegister, pol); err != nil {
+		sys.Warn("%s: Lemonade did not register it (%v: %s)", DefaultRouter, err, sys.FirstLines(string(out), 2))
+		return
+	}
+	sys.StateSet("default_router", target)
+	msg := ""
+	if vision != "" {
+		msg = ", images to " + vision
+	}
+	sys.OK("%s -> %s%s (OpenCode and dsh use it as their default model)", DefaultRouter, target, msg)
+}
+
+// DefaultTarget is the model user.Default points at ("" = not registered).
+func DefaultTarget() string { return sys.StateGet("default_router") }
 
 // HelperTarget is the model user.Helper points at now ("" = not registered yet).
 func HelperTarget() string { return sys.StateGet("helper_target") }

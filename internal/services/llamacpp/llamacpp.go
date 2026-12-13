@@ -116,7 +116,9 @@ func removeOldCheckout(e *env.Env) {
 func llamaInstallSource(e *env.Env) {
 	sys.Step("llama.cpp (build from source)")
 	want := e.O.LlamaCppRef
-	if want == "latest" {
+	if have := llamaInstalledTag(); want == "latest" && have != "" && !e.O.Updating { // Apply keeps the installed build
+		want = have
+	} else if want == "latest" {
 		want = llamaLatestTag()
 		if want == "" {
 			sys.Warn("could not read llama.cpp tags from GitHub; keeping the current build")

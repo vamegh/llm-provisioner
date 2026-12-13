@@ -83,7 +83,7 @@ type Model struct {
 	Disk         string            `json:"disk,omitempty" yaml:"disk,omitempty"`                   // system | data (second disk); empty = system
 	ContextSize  int               `json:"context_size,omitempty" yaml:"context_size,omitempty"`   // context in tokens; 0 = the recommended options.ctx
 	Source       string            `json:"source,omitempty" yaml:"source,omitempty"`               // owner/repo:VARIANT on Hugging Face (VARIANT = folder, file name or part of it)
-	LemonadeName string            `json:"lemonade_name,omitempty" yaml:"lemonade_name,omitempty"` // for hf models: folder / model name in Lemonade
+	LemonadeName string            `json:"lemonade_name,omitempty" yaml:"lemonade_name,omitempty"` // obsolete (read from older config files only; MigrateNamesToIDs): the Lemonade name is the id
 	MMProj       string            `json:"mmproj,omitempty" yaml:"mmproj,omitempty"`               // vision file in the repo (with source)
 	HF           *HFSpec           `json:"hf,omitempty" yaml:"hf,omitempty"`
 	SizeGB       int               `json:"size_gb,omitempty" yaml:"size_gb,omitempty"` // download size

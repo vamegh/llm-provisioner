@@ -89,12 +89,32 @@ func (d Debian) Preflight() {
 		sys.Die("apt-get not found")
 	}
 }
+
+// PkgInstall installs packages. Outside an update (setup Apply) installed packages are left at their version
+// (apt-get install would upgrade them).
 func (d Debian) PkgInstall(p ...string) {
+	if !d.O.Updating {
+		p = missingPkgs(d.PkgInstalled, p)
+		if len(p) == 0 {
+			return
+		}
+	}
 	if err := sys.RunEnv(AptEnv, "apt-get", append([]string{"install", "-y"}, p...)...); err != nil {
 		sys.Die("apt-get install %s failed", strings.Join(p, " "))
 	}
 }
 func (d Debian) PkgInstalled(p string) bool { return sys.Quiet("dpkg", "-s", p) }
+
+// missingPkgs are the packages of p that are not installed.
+func missingPkgs(installed func(string) bool, p []string) []string {
+	var out []string
+	for _, x := range p {
+		if !installed(x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
 
 func backportsEnabled() bool {
 	files := []string{"/etc/apt/sources.list"}
@@ -266,6 +286,10 @@ func (d Debian) InstallKernelStack() {
 		return
 	}
 	sys.Step("Kernel, Mesa and GPU firmware (trixie-backports)")
+	if v := sys.Out("dpkg-query", "-W", "-f=${Version}", "linux-image-amd64"); !d.O.Updating && strings.Contains(v, "bpo") {
+		sys.OK("backports kernel %s installed (newer ones: setup --update)", v)
+		return
+	}
 	if err := sys.RunEnv(AptEnv, "apt-get", "install", "-y", "-t", "trixie-backports",
 		"linux-image-amd64", "linux-headers-amd64", "firmware-amd-graphics",
 		"mesa-vulkan-drivers", "libgl1-mesa-dri", "libglx-mesa0", "libegl-mesa0", "libgbm1", "mesa-libgallium", "mesa-va-drivers"); err != nil {
@@ -321,6 +345,9 @@ func (d Debian) InstallROCm() (rebuildLlama bool) {
 	series := d.O.ROCmSeries
 	if series == "latest" {
 		series = rocmLatestSeries()
+		if have := rocmSeriesInstalled(); have != "" && !d.O.Updating { // Apply keeps the installed series
+			series = have
+		}
 	}
 	if series == "" && d.O.DryRun {
 		series = "10.2"
@@ -339,8 +366,12 @@ func (d Debian) InstallROCm() (rebuildLlama bool) {
 			}
 		}
 	}
-	sys.Info("installing ROCm %s: %s (about 10 GB)", series, strings.Join(pkgs, " "))
-	d.PkgInstall(pkgs...)
+	if !d.O.Updating && len(missingPkgs(d.PkgInstalled, pkgs)) == 0 {
+		sys.OK("ROCm %s installed (newer releases of the series: setup --update)", series)
+	} else {
+		sys.Info("installing ROCm %s: %s (about 10 GB)", series, strings.Join(pkgs, " "))
+		d.PkgInstall(pkgs...)
+	}
 	sys.WriteFile("/etc/ld.so.conf.d/rocm.conf", "/opt/rocm/lib\n/opt/rocm/lib/llvm/lib\n", 0644, "")
 	sys.WriteFile("/etc/profile.d/rocm.sh", "case \":$PATH:\" in *:/opt/rocm/bin:*) ;; *) export PATH=\"$PATH:/opt/rocm/bin\";; esac\n", 0644, "")
 	_ = sys.Run("ldconfig")
@@ -368,8 +399,14 @@ func (d Debian) InstallLemonade() (changed bool) {
 		sys.WriteFile("/etc/apt/sources.list.d/backports.list", backportsLine, 0644, "")
 		aptUpdate()
 	}
-	if err := sys.RunEnv(AptEnv, "apt-get", "install", "-y", "-t", "trixie-backports", "libcpp-httplib0.41"); err != nil {
-		sys.Die("installing libcpp-httplib0.41 from trixie-backports failed")
+	if inst := sys.Out("dpkg-query", "-W", "-f=${Version}", "lemonade-server"); inst != "" && !d.O.Updating {
+		sys.OK("Lemonade %s installed (newer releases: setup --update)", inst)
+		return
+	}
+	if d.O.Updating || !d.PkgInstalled("libcpp-httplib0.41") {
+		if err := sys.RunEnv(AptEnv, "apt-get", "install", "-y", "-t", "trixie-backports", "libcpp-httplib0.41"); err != nil {
+			sys.Die("installing libcpp-httplib0.41 from trixie-backports failed")
+		}
 	}
 	b, err := sys.HTTPGet("https://api.github.com/repos/lemonade-sdk/lemonade/releases/latest", nil)
 	if err != nil {
@@ -471,6 +508,12 @@ func (d CachyOS) Preflight() {
 	}
 }
 func (d CachyOS) PkgInstall(p ...string) {
+	if !d.O.Updating {
+		p = missingPkgs(d.PkgInstalled, p)
+		if len(p) == 0 {
+			return
+		}
+	}
 	if err := sys.Run("pacman", append([]string{"-S", "--needed", "--noconfirm"}, p...)...); err != nil {
 		sys.Die("pacman -S %s failed", strings.Join(p, " "))
 	}

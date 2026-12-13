@@ -126,7 +126,7 @@ func TestRouters(t *testing.T) {
 	p := r[0]
 	rt := p["routing"].(map[string]any)
 	c := rt["candidates"].([]string)
-	if p["model_name"] != "user.gpt-oss-20b-GGUF-Vision" || p["recipe"] != "collection.router" || c[0] != "user.gpt-oss-20b-GGUF" || c[1] != "user.Qwen3.5-4B-MTP-Helper" || rt["default_model"] != c[0] {
+	if p["model_name"] != "user.unsloth-gpt-oss-20b-Vision" || p["recipe"] != "collection.router" || c[0] != "user.unsloth-gpt-oss-20b" || c[1] != "user.unsloth-qwen35-4b-helper" || rt["default_model"] != c[0] {
 		t.Fatalf("policy: %+v", p)
 	}
 	rule := rt["rules"].([]any)[0].(map[string]any)
@@ -152,7 +152,7 @@ func TestHelperRouterAndLoadedMain(t *testing.T) {
 	e := menuEnv(t, false)
 	e.HW.GTT = 120
 	cat := []config.Model{{ID: "big", Type: "chat", LemonadeName: "Big", Source: "o/r:Q", RAMGiB: 40, Install: true}, {ID: "h", Type: "chat", LemonadeName: "H", Source: "o/r:Q", RAMGiB: 4, Install: true}}
-	l := []loadedModel{{Name: "H", Pinned: true}, {Name: "lemonade-kokoro-v1"}, {Name: "user.Big"}}
+	l := []loadedModel{{Name: "h", Pinned: true}, {Name: "lemonade-kokoro-v1"}, {Name: "user.big"}}
 	if m, ok := loadedMain(e, cat, l); !ok || m.ID != "big" {
 		t.Fatalf("main %v %v", m, ok)
 	}
@@ -161,7 +161,7 @@ func TestHelperRouterAndLoadedMain(t *testing.T) {
 	}
 	// both unpinned: the helper of the other one is not the main model, whatever the order
 	cat[0].Helpers = &config.HelperSet{Main: "h"}
-	for _, l := range [][]loadedModel{{{Name: "user.Big"}, {Name: "H"}}, {{Name: "H"}, {Name: "user.Big"}}} {
+	for _, l := range [][]loadedModel{{{Name: "user.big"}, {Name: "h"}}, {{Name: "h"}, {Name: "user.big"}}} {
 		if m, _ := loadedMain(e, cat, l); m.ID != "big" {
 			t.Fatalf("main with an unpinned helper (%v): %v", l, m.ID)
 		}
@@ -169,7 +169,7 @@ func TestHelperRouterAndLoadedMain(t *testing.T) {
 	// two catalog entries for one Lemonade model: the one with helpers
 	dup := cat[0]
 	dup.ID, dup.Helpers = "big-copy", nil
-	if m, _ := loadedMain(e, []config.Model{dup, cat[0], cat[1]}, []loadedModel{{Name: "user.Big"}}); m.ID != "big" {
+	if m, _ := loadedMain(e, []config.Model{dup, cat[0], cat[1]}, []loadedModel{{Name: "user.big"}}); m.ID != "big" {
 		t.Fatalf("duplicate entry: %v", m.ID)
 	}
 }
@@ -179,5 +179,22 @@ func TestMainFile(t *testing.T) {
 	record("m", "system", []string{"/x/m/mmproj-F16.gguf", "/x/m/M-00002-of-00002.gguf", "/x/m/M-00001-of-00002.gguf", "/x/m/README.txt"})
 	if f := MainFile(config.Model{ID: "m"}); f != "/x/m/M-00001-of-00002.gguf" {
 		t.Fatalf("main file: %q", f)
+	}
+}
+
+// user.Default sends everything to the default model; without vision, images go to its vision helper.
+func TestDefaultRouterPolicy(t *testing.T) {
+	p := defaultRouterPolicy("user.a", "")
+	rt := p["routing"].(map[string]any)
+	if p["model_name"] != DefaultRouter || rt["default_model"] != "user.a" || len(p["components"].([]string)) != 1 {
+		t.Fatalf("policy %+v", p)
+	}
+	if helperRouterPolicy("user.h")["model_name"] != HelperRouter { // the copy must not change the helper's policy
+		t.Fatal("helper policy changed")
+	}
+	v := defaultRouterPolicy("user.a", "user.v")
+	r := v["routing"].(map[string]any)["rules"].([]any)[0].(map[string]any)
+	if r["route_to"] != "user.v" || r["match"].(map[string]any)["has_images"] != true {
+		t.Fatalf("vision rule %+v", r)
 	}
 }
