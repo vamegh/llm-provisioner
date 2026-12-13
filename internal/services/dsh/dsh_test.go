@@ -102,3 +102,27 @@ func TestProfileText(t *testing.T) {
 		t.Fatalf("router / vision input missing:\n%s", text)
 	}
 }
+
+// With user.Default on the server, dsh's default-model row (written by its model picker) is set to it, once.
+func TestProfileDefaultRow(t *testing.T) {
+	cur := `- config:
+    model: user.Old-Name
+    provider: lemonade
+  id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+`
+	list := []models.AgentModel{{ID: "user.a", Ctx: 1000}, {ID: models.DefaultRouter, Ctx: 1000, Default: true}}
+	text, err := profileText(cur, 13305, list, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, "user.Old-Name") || strings.Count(text, "id: agent-default-model") != 1 || !strings.Contains(text, "model: user.Default") {
+		t.Fatalf("default row:\n%s", text)
+	}
+	if fresh, _ := profileText("", 13305, list, ""); !strings.Contains(fresh, "model: user.Default") {
+		t.Fatalf("new profile without the default row:\n%s", fresh)
+	}
+	if none, _ := profileText(cur, 13305, list[:1], ""); !strings.Contains(none, "user.Old-Name") {
+		t.Fatal("without user.Default the user's row must stay")
+	}
+}

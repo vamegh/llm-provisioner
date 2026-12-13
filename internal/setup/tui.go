@@ -338,7 +338,7 @@ func (u *ui) build() {
 			}),
 			{key: "rocm_series", label: "ROCm series", kind: kText, get: func(*ui) string { return S.ROCmSeries }, set: textSet(&S.ROCmSeries), show: func(*ui) bool { return S.ROCm },
 				help: func(*ui) string {
-					return "latest: the newest ROCm series AMD publishes for Debian. Or a series such as 10.2 to stay on it.\n\nUpdate installs the newest release of the chosen series."
+					return "latest: the newest ROCm series AMD publishes for Debian, when ROCm is first installed (Apply then keeps the installed series). Or a series such as 10.2 to stay on it.\n\nUpdate installs the newest release of the chosen series."
 				}},
 			info("Installed", func(*ui) string {
 				if v := rocmInstalled(); v != "" {
@@ -375,7 +375,7 @@ func (u *ui) build() {
 				return "The key other machines need to use the API: llm-client asks for it. It is generated once and kept in " + paths.LemonadeEnv + " (root only). It is also shown in the models menu and printed by: sudo llm-provision key"
 			}),
 			radio("llamacpp", "llama.cpp", &S.LlamaCpp, []opt{{"source", "build here"}, {"aur", "AUR"}, {"system", "distro"}, {"none", "Lemonade's own"}}, func(*ui) string {
-				return "build here (default): the newest upstream release is built on this machine for this machine's GPUs, with ROCm and Vulkan (20-40 minutes). Old builds stay in /opt (point /opt/llama.cpp at one to go back).\n\nAUR / distro: CachyOS packages.\n\nLemonade's own: the llama.cpp Lemonade downloads itself (older; a model without options ran on the old Debian llama.cpp and crashed, PLAN.md decision 12)."
+				return "build here (default): the newest upstream release is built on this machine for this machine's GPUs, with ROCm and Vulkan (20-40 minutes); Apply keeps that build, Update builds a newer release. Old builds stay in /opt (point /opt/llama.cpp at one to go back).\n\nAUR / distro: CachyOS packages.\n\nLemonade's own: the llama.cpp Lemonade downloads itself (older; a model without options ran on the old Debian llama.cpp and crashed, PLAN.md decision 12)."
 			}),
 			{key: "llamacpp_ref", label: "Version", kind: kText, get: func(*ui) string { return S.LlamaCppRef }, set: textSet(&S.LlamaCppRef), show: func(*ui) bool { return S.LlamaCpp == "source" },
 				help: func(*ui) string {
@@ -639,8 +639,11 @@ func (u *ui) review() []string {
 	R := stWarn.Render(" ↻")
 	var l []string
 	add := func(t string) { l = append(l, fmt.Sprintf("  %2d  %s", len(l)+1, t)) }
-	if S.KernelUpgrade {
-		add("newest kernel, Mesa and firmware (trixie-backports)" + R)
+	kept := stDim.Render(" (installed: kept; Update takes newer ones)")
+	if v := sys.Out("dpkg-query", "-W", "-f=${Version}", "linux-image-amd64"); S.KernelUpgrade && strings.Contains(v, "bpo") {
+		add("kernel, Mesa and firmware from trixie-backports" + kept)
+	} else if S.KernelUpgrade {
+		add("newer kernel, Mesa and firmware (trixie-backports)" + R)
 	} else {
 		add("keep the distribution's kernel and Mesa")
 	}
@@ -658,16 +661,28 @@ func (u *ui) review() []string {
 	default:
 		add(fmt.Sprintf("second disk: keep its %s filesystem, mount at %s (models/, containers/)", u.chosenFS(), S.DataMount))
 	}
-	if S.ROCm {
+	if have := sys.StateGet("rocm_series"); S.ROCm && have != "" && (S.ROCmSeries == "latest" || S.ROCmSeries == have) {
+		add("ROCm " + have + " for " + llamacpp.Targets(e) + kept)
+	} else if S.ROCm {
 		add("ROCm (" + S.ROCmSeries + ") for " + llamacpp.Targets(e))
 	} else {
 		add("no ROCm (Vulkan only)")
 	}
-	add(fmt.Sprintf("Lemonade (newest), %s, port %d, API key", map[string]string{"lan": "LAN", "localhost": "this machine only"}[S.Listen], S.Port))
-	if S.LlamaCpp == "source" {
-		add("llama.cpp " + S.LlamaCppRef + " built here for " + llamacpp.Targets(e) + " + Vulkan" + stDim.Render("  20-40 min"))
-	} else {
+	lem := "Lemonade (newest)"
+	if v := sys.Out("dpkg-query", "-W", "-f=${Version}", "lemonade-server"); v != "" {
+		lem = "Lemonade " + v + " kept"
+	}
+	add(fmt.Sprintf("%s, %s, port %d, API key", lem, map[string]string{"lan": "LAN", "localhost": "this machine only"}[S.Listen], S.Port))
+	tag := llamacpp.InstalledTag()
+	switch {
+	case S.LlamaCpp != "source":
 		add("llama.cpp: " + S.LlamaCpp)
+	case tag != "" && (S.LlamaCppRef == "latest" || S.LlamaCppRef == tag) && sys.StateGet("llamacpp_targets") == llamacpp.Targets(e):
+		add("llama.cpp " + tag + " for " + llamacpp.Targets(e) + " + Vulkan" + kept)
+	case tag != "" && S.LlamaCppRef == "latest":
+		add("llama.cpp " + tag + " built again for " + llamacpp.Targets(e) + " + Vulkan" + stDim.Render("  20-40 min"))
+	default:
+		add("llama.cpp " + S.LlamaCppRef + " built here for " + llamacpp.Targets(e) + " + Vulkan" + stDim.Render("  20-40 min"))
 	}
 	if e.HW.HaveDGPU {
 		first := "iGPU"
@@ -1189,15 +1204,15 @@ func (u *ui) midLines(w, h int) []string {
 func (u *ui) help() (string, string) {
 	switch u.md {
 	case mdConfirmApply:
-		return "Help: APPLY", "y: the settings are saved in the config file, the menu closes and the installation runs (the output scrolls in the terminal). At the end it asks whether to reboot or shut down.\n\nn: abort; nothing is saved or changed.\n\nEsc: back to the sections."
+		return "Help: APPLY", "y: the settings are saved in the config file, the menu closes and the installation runs (the output scrolls in the terminal): what the settings changed, and the parts that are missing. Installed parts keep their version (Update takes new versions). At the end it asks whether to reboot or shut down.\n\nn: abort; nothing is saved or changed.\n\nEsc: back to the sections."
 	case mdConfirmUpdate:
-		return "Help: UPDATE", "y: the menu closes and the update runs: OS packages, ROCm, Lemonade and llama.cpp (rebuilt when a newer release exists), the tools, and vLLM / ComfyUI when they are ticked. Models are updated in the models menu."
+		return "Help: UPDATE", "y: the menu closes and the update runs: OS packages and kernel, ROCm, Lemonade and llama.cpp (rebuilt when a newer release exists), the tools, and vLLM, the NPU backend, ComfyUI and dsh when they are ticked. Apply never takes new versions; only Update does. Models are updated in the models menu (Update)."
 	}
 	switch u.focus {
 	case focApply:
-		return "Help: APPLY", "Shows the review (everything Apply will do) and asks proceed y/n. A section that needs a decision (!) must be decided first."
+		return "Help: APPLY", "Sets up what you changed and installs what is missing; installed parts keep their version (Update takes new versions). Shows the review (everything Apply will do) and asks proceed y/n. A section that needs a decision (!) must be decided first."
 	case focUpdate:
-		return "Help: UPDATE", "Updates the installed system to the newest versions: OS packages, ROCm, Lemonade, llama.cpp, tools. It uses the saved settings."
+		return "Help: UPDATE", "Updates the installed system to the newest versions: OS packages and kernel, ROCm, Lemonade, llama.cpp, the tools, and the ticked optional parts (vLLM, NPU, ComfyUI, dsh). It uses the saved settings and changes nothing else; Apply sets up your changes."
 	case focQuit:
 		return "Help: QUIT", "Leave setup. With changes that are not applied it asks: apply, discard, or go back."
 	case focFields:

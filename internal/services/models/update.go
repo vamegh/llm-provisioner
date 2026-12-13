@@ -71,13 +71,22 @@ func (r *ggufReader) str() string {
 
 var ggufSize = map[uint32]int{0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
-// value reads one value of GGUF type t. Numbers become float64, strings stay strings, arrays are skipped (nil).
+// value reads one value of GGUF type t. Numbers become float64, strings stay strings, arrays of up to 4096 numbers
+// (or booleans) become []float64 (per-layer values); other arrays are skipped (nil).
 func (r *ggufReader) value(t uint32) any {
 	switch t {
 	case 8:
 		return r.str()
 	case 9:
 		et, n := r.u32(), r.u64()
+		if _, ok := ggufSize[et]; ok && n <= 4096 {
+			out := make([]float64, 0, n)
+			for i := uint64(0); i < n && r.err == nil; i++ {
+				v, _ := r.value(et).(float64)
+				out = append(out, v)
+			}
+			return out
+		}
 		if sz, ok := ggufSize[et]; ok {
 			r.take(int(n) * sz)
 			return nil
@@ -120,7 +129,8 @@ func (r *ggufReader) value(t uint32) any {
 }
 
 // parseGGUFMeta reads the architecture keys at the start of a GGUF file (they come before the tokenizer):
-// general.architecture, general.name, general.sampling.* and <arch>.context_length. It fails when b is too short.
+// general.architecture, general.name, general.sampling.*, <arch>.context_length and the keys the KV cache estimate
+// reads (kvKey). It fails when b is too short.
 func parseGGUFMeta(b []byte) (map[string]any, error) {
 	if len(b) < 24 || string(b[:4]) != "GGUF" {
 		return nil, fmt.Errorf("not a GGUF file")
@@ -140,7 +150,7 @@ func parseGGUFMeta(b []byte) (map[string]any, error) {
 		if r.err != nil {
 			break
 		}
-		if v != nil && (k == "general.architecture" || k == "general.name" || strings.HasPrefix(k, "general.sampling.") || strings.HasSuffix(k, ".context_length")) {
+		if v != nil && (k == "general.architecture" || k == "general.name" || strings.HasPrefix(k, "general.sampling.") || strings.HasSuffix(k, ".context_length") || kvKey(k)) {
 			out[k] = v
 		}
 	}
@@ -170,6 +180,21 @@ func headerMeta(repo, file string) (map[string]any, error) {
 		last = err
 	}
 	return nil, last
+}
+
+// localMeta reads the GGUF header of a file on this machine (the first MiB; the architecture keys come first).
+func localMeta(file string) (map[string]any, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, 1<<20)
+	n, err := io.ReadFull(f, b)
+	if err != nil && err != io.ErrUnexpectedEOF {
+		return nil, err
+	}
+	return parseGGUFMeta(b[:n])
 }
 
 // samplingFromMeta builds the sampling settings from general.sampling.* (nil when the file has none).
@@ -444,23 +469,26 @@ func newModel(e *env.Env, repo, variant, mmproj string, sizeGB float64, meta map
 	taken[id] = true
 	arch, _ := meta["general.architecture"].(string)
 	m := config.Model{
-		ID:           id,
-		Type:         "chat",
-		Family:       familyOf(arch, repo),
-		Description:  fmt.Sprintf("%s %s (new: found by the update check on %s)", base, variant, time.Now().Format("2006-01-02")),
-		Source:       repo + ":" + variant,
-		LemonadeName: slugRe.ReplaceAllString(path.Dir(repo)+"-"+base+"-"+variant, "-"), // with the publisher: unique per build
-		MMProj:       mmproj,
-		SizeGB:       int(math.Ceil(sizeGB)),
-		RAMGiB:       int(math.Ceil(sizeGB*0.9313)) + 4,
-		Options:      config.ModelOptions{Ctx: 32768, Backend: "vulkan"},
-		Rank:         "",
-		Notes:        "Added by the update check; not tested on this machine. ram_gib is the file size plus 4 GiB (no KV figure yet: kv_gib_per_100k is missing). " + eval,
+		ID:          id,
+		Type:        "chat",
+		Family:      familyOf(arch, repo),
+		Description: fmt.Sprintf("%s %s (new: found by the update check on %s)", base, variant, time.Now().Format("2006-01-02")),
+		Source:      repo + ":" + variant,
+		MMProj:      mmproj,
+		SizeGB:      int(math.Ceil(sizeGB)),
+		RAMGiB:      int(math.Ceil(sizeGB*0.9313)) + 4,
+		Options:     config.ModelOptions{Ctx: 32768, Backend: "vulkan"},
+		Rank:        "",
+		Notes:       "Added by the update check; not tested on this machine. " + kvMissingNote + " " + eval,
 	}
 	if arch != "" {
 		if c, ok := meta[arch+".context_length"].(float64); ok {
 			m.NativeCtx = int(c)
 		}
+	}
+	if kv := kvPer100k(meta); kv > 0 {
+		m.KVGiBPer100k = kv
+		m.Notes = strings.Replace(m.Notes, kvMissingNote, kvEstimatedNote, 1)
 	}
 	m.Sampling = samplingFromMeta(meta)
 	if m.Sampling == nil {
@@ -536,17 +564,54 @@ func FindCandidates(e *env.Env) ([]Candidate, error) {
 	return out, nil
 }
 
-// Changed is an installed model whose files changed on Hugging Face since they were downloaded.
+// Changed is an installed model with newer files: changed on Hugging Face since they were downloaded, or a newer
+// version in Lemonade's registry (a model Lemonade pulled; Note says which).
 type Changed struct {
 	Model   config.Model
 	Files   int     // changed or missing files
 	Of      int     // files of the model
 	GB      float64 // size of the changed files
 	Unknown bool    // downloaded before file ids were recorded: changes cannot be detected
+	Note    string  // a model Lemonade pulled: what Lemonade knows about its update ("" = a llama.cpp model)
 }
 
-// ChangedModels compares the recorded file ids of every installed model with the current Hugging Face listing.
-func ChangedModels(e *env.Env) []Changed {
+// pulledUpdates lists the installed models Lemonade pulled that have a newer version: Lemonade's check-updates
+// (a newer commit in their registry). FastFlowLM (NPU) models are not checked by Lemonade (its backend manages
+// them): they are listed so they can be pulled again.
+func pulledUpdates(e *env.Env) (out []Changed, warn string) {
+	var newer map[string]bool
+	for _, m := range e.O.Catalog {
+		if !pulled(m) || recordedDisk(m.ID) == "" {
+			continue
+		}
+		if m.Recipe == "flm" {
+			out = append(out, Changed{Model: m, Files: 1, Of: 1, GB: float64(m.SizeGB),
+				Note: fmt.Sprintf("not checked (the NPU backend manages it): tick to pull it again (about %d GB)", m.SizeGB)})
+			continue
+		}
+		if newer == nil {
+			newer = map[string]bool{}
+			b, err := lemonade.Post(e, "/api/v1/models/check-updates", map[string]any{})
+			var r struct {
+				Models []string `json:"models"`
+			}
+			if err != nil || json.Unmarshal(b, &r) != nil {
+				warn = fmt.Sprintf("Lemonade's update check failed (%v): the models Lemonade pulled are not checked", err)
+			}
+			for _, n := range r.Models {
+				newer[n] = true
+			}
+		}
+		if newer[lemonadeID(m)] || newer[strings.TrimPrefix(lemonadeID(m), "user.")] {
+			out = append(out, Changed{Model: m, Files: 1, Of: 1, Note: "a newer version in Lemonade's registry"})
+		}
+	}
+	return out, warn
+}
+
+// ChangedModels compares the recorded file ids of every installed model with the current Hugging Face listing, and
+// asks Lemonade about the models it pulled. warn: why some models could not be checked ("" = all were).
+func ChangedModels(e *env.Env) (_ []Changed, warn string) {
 	var out []Changed
 	for _, m := range e.O.Catalog {
 		d := recordedDisk(m.ID)
@@ -556,6 +621,9 @@ func ChangedModels(e *env.Env) []Changed {
 		r, err := root(e, d)
 		if err != nil {
 			continue
+		}
+		if pulled(m) {
+			continue // pulledUpdates
 		}
 		mm := m
 		mm.Disk = d
@@ -580,7 +648,8 @@ func ChangedModels(e *env.Env) []Changed {
 			out = append(out, c)
 		}
 	}
-	return out
+	p, warn := pulledUpdates(e)
+	return append(out, p...), warn
 }
 
 // UpdateModels downloads the changed files of the given installed models (on the disk they are on) and registers
@@ -599,8 +668,12 @@ func UpdateModels(e *env.Env, list []config.Model) int {
 	failed := 0
 	for _, m := range list {
 		m.Disk = recordedDisk(m.ID)
-		sys.Info("[%s] updating the changed files", m.ID)
-		if err := placeModel(e, m); err != nil {
+		update := placeModel
+		if pulled(m) {
+			update = pullModel // lemonade pull fetches the newer version
+		}
+		sys.Info("[%s] updating", m.ID)
+		if err := update(e, m); err != nil {
 			sys.Errl("[%s] update failed: %v (run the update again to resume)", m.ID, err)
 			failed++
 			continue
@@ -639,12 +712,23 @@ func UpdateCheck(e *env.Env) {
 	config.LoadCatalog(e.O)
 	sys.Step("Model update (Hugging Face)")
 	var upd []config.Model
-	for _, c := range ChangedModels(e) {
+	changed, warn := ChangedModels(e)
+	if warn != "" {
+		sys.Warn("%s", warn)
+	}
+	for _, c := range changed {
 		if c.Unknown {
 			fmt.Printf("  %-22s cannot check: downloaded before file ids were recorded\n", c.Model.ID)
 			continue
 		}
-		fmt.Printf("  %-22s %d of %d files changed on Hugging Face (%.1f GB)\n", c.Model.ID, c.Files, c.Of, c.GB)
+		if c.Note != "" {
+			fmt.Printf("  %-34s %s\n", c.Model.ID, c.Note)
+			if c.Model.Recipe == "flm" {
+				continue // not checked: pulled again only when ticked in the menu
+			}
+		} else {
+			fmt.Printf("  %-34s %d of %d files changed on Hugging Face (%.1f GB)\n", c.Model.ID, c.Files, c.Of, c.GB)
+		}
 		upd = append(upd, c.Model)
 	}
 	failed := 0

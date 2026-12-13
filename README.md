@@ -85,7 +85,7 @@ right, with this machine's numbers.
 
 | Section | What is set there |
 |---|---|
-| Packages | the newest kernel, Mesa and GPU firmware (Debian: trixie-backports, pinned to those packages); the tools |
+| Packages | a newer kernel, Mesa and GPU firmware (Debian: trixie-backports, pinned to those packages); the tools |
 | GPU memory, kernel | GPU memory in GiB, the IOMMU mode, edits to the boot loader |
 | ROCm | install or not, the version series |
 | Lemonade, llama.cpp | listen on the LAN or this machine only, port, API key; llama.cpp built here (version, GPU targets, old builds kept, build jobs) |
@@ -98,11 +98,11 @@ right, with this machine's numbers.
 Keys: ↑↓ move between sections or fields, → enters a section and ← goes back, space / Enter changes a field, Tab
 reaches the buttons, 1-9 jump to a section, `a` applies, `u` updates, `q` quits.
 
-**Apply** shows the review, asks to proceed, saves the settings in the config file and sets up the system:
-packages, kernel and GPU memory, ROCm, Lemonade, llama.cpp, the optional parts, the second disk, the external GPU
-and the hardening. **Update** brings everything to the newest versions: the system packages, ROCm, Lemonade,
-llama.cpp (built again when there is a newer release; the previous builds stay in `/opt`), the tools and the
-optional parts.
+**Apply** shows the review, asks to proceed, saves the settings in the config file and sets up what the settings
+changed and what is missing: packages, kernel and GPU memory, ROCm, Lemonade, llama.cpp, the optional parts, the
+second disk, the external GPU and the hardening. Parts that are installed keep their version. **Update** brings
+everything to the newest versions: the system packages and kernel, ROCm, Lemonade, llama.cpp (built again when
+there is a newer release; the previous builds stay in `/opt`), the tools and the optional parts.
 
 ## The models menu
 
@@ -110,9 +110,9 @@ optional parts.
 
 Model ids start with their publisher, the Hugging Face account the model comes from (for example
 `unsloth-qwen38-27b`; `lemonade-` for models from Lemonade's own registry); the MODEL help names the publisher.
-When two publishers' builds would get the same Lemonade name, the publisher goes in front of that name too, so
-neither replaces the other. Older config files are renamed once, automatically (a backup is kept; the model files
-move on the same disk, nothing is downloaded again).
+The id is also the model's name in Lemonade, so two publishers' builds never share a name. Older config files are
+converted once, automatically (a backup is kept); the next apply registers the installed models under their ids
+and moves their files to the folder of the new name on the same disk (nothing is downloaded again).
 
 `sudo llm-provision models` shows the free space per disk and the GPU memory at the top, the models on the left
 (grouped by type, family and how they run: llama.cpp (GGUF), vLLM, NPU or Lemonade's own backends; every group
@@ -129,7 +129,7 @@ folds), and help for the focused field on the right.
 | p | the perplexity screen, for several models |
 | b | the benchmark screen (ROCm against Vulkan), for several models |
 | r | the space kept free on each disk |
-| a | apply: shows every download, move, deletion and settings change (context, backend, sampling, helpers), then does them |
+| a | apply: shows every download, move, deletion and settings change (context, backend, sampling, helpers), then does them; installed models are not checked for newer files (that is `u`), only missing files are downloaded |
 | u | the Update menu: update installed models, browse Hugging Face for new ones, the publisher safe list (below) |
 | / | search |
 | f | filter: installed or not, where it fits, size, type, family, abliterated builds |
@@ -140,11 +140,18 @@ folds), and help for the focused field on the right.
 | ? | move into the help panel to scroll a long help text (↑↓, `<` `>` page, Esc back) |
 
 The footer shows the keys of the screen you are on. The default model (`[D]`) is loaded after every Lemonade
-start (not pinned) and is the model OpenCode and DeepSeek Harness start with.
+start (not pinned). OpenCode and DeepSeek Harness start with `user.Default`, a Lemonade router that sends every
+request to the default model (image requests to its vision helper when it has no vision), whether it is loaded or
+not; apply points it at a new default. The menu refuses a default that does not fit at its context.
+
+Every model is registered in Lemonade as `user.<id>`; Lemonade's model list and OpenCode show it as the id (for
+example `unsloth-qwen4-35b-a3b-ud-q8_k_xl`), and both names work in requests. The routers keep the `user.` prefix:
+`user.Default`, `user.Helper` and `user.<id>-Vision`. The models Lemonade downloads from its own registry (Kokoro,
+Whisper, the NPU model) keep their registry names.
 
 Columns: INST, MODEL, HELPER, DISK, SIZE, RAM (memory at the chosen context: green fits the iGPU, yellow needs both
-GPUs, red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter on these
-fields opens a small menu:
+GPUs, red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter
+on these fields opens a small menu:
 
 | Field | Shows | Enter |
 |---|---|---|
@@ -163,8 +170,10 @@ none, `t` switches between the full and the quick eval or the perplexity tests. 
 
 `u` opens it. Its first screen has:
 
-- **Update installed models:** the installed models whose files changed on Hugging Face (ticked); Enter downloads
-  the changed files and registers the models again.
+- **Update installed models:** the installed models with newer files: files changed on Hugging Face, or, for the
+  models Lemonade downloaded, a newer version in its registry (Lemonade does not check the NPU model: it is listed
+  so it can be pulled again). They come ticked, except the NPU model; Enter downloads the newer files of the ticked
+  models and registers them again.
 - **New models by kind:** llama.cpp (GGUF), vLLM, speech to text (whisper.cpp files), voice (Kokoro). Each lists
   the most downloaded models that fit this machine, 100 per page (`<` `>` change the page), up to 1,000. The repos
   of the model's maker (★: the account that published the original model, or Hugging Face and ggml-org) come
@@ -186,8 +195,12 @@ vLLM, speech-to-text and voice models are downloaded and run by Lemonade itself;
 in setup.
 
 The tool downloads each model itself from Hugging Face (resumable; set `HF_TOKEN` for gated models) into
-`<disk>/models` and registers it with Lemonade. It picks the smallest set of GPUs that holds the chosen context.
-Models with `ABLITERATED` or `UNCENSORED` in their name (safety refusals removed) are marked.
+`<disk>/models` and registers it with Lemonade. It picks the smallest set of GPUs that holds the chosen context: a
+model too big for the iGPU at that context runs on both GPUs (Vulkan, layer split). Nothing else fits next to such
+a model, so a separate helper swaps with it on every helper job; the help panel then advises the model itself as
+its main helper. The memory per context (`kv_gib_per_100k`) comes from our tests or from the GGUF header.
+Abliterated and uncensored builds (safety refusals removed: `abliterated`, `uncensored` or `abl-` in the id) are
+marked.
 
 ### Helpers, images, voice and speech to text
 
@@ -202,10 +215,10 @@ Models with `ABLITERATED` or `UNCENSORED` in their name (safety refusals removed
     2 seconds, points `user.Helper` at that model's main helper and keeps its helpers loaded (pinned); with no
     model loaded it uses the default model's helpers.
 - **Images for models without vision:** for each such model the tool registers a Lemonade router,
-  `user.<name>-Vision`, that sends requests with images to its vision helper.
+  `user.<id>-Vision`, that sends requests with images to its vision helper.
 - **Voice and speech to text:** `kokoro-v1` and `Whisper-Large-v3-Turbo` by default (the HELPER menu picks others),
-  run by Lemonade itself in their own slots; `llm-helper` loads the ones of the loaded chat model. Lemonade's MCP server (`/mcp`) makes them, and image generation through ComfyUI, available to OpenCode and
-  DeepSeek Harness.
+  run by Lemonade itself in their own slots; `llm-helper` loads the ones of the loaded chat model. Lemonade's MCP
+  server (`/mcp`) makes them, and image generation through ComfyUI, available to OpenCode and DeepSeek Harness.
 - **vLLM and NPU models:** with vLLM or the NPU turned on in setup, their models (for example Qwen3.6 FP8 on vLLM,
   Gemma 4 E4B on the NPU) are chosen in the same menu and answer through the same API.
 
@@ -251,11 +264,13 @@ between the answers ([llama.cpp#27780](https://github.com/ggml-org/llama.cpp/iss
 ## Using the server
 
 - **OpenCode:** `llm-client --url http://<server>:13305` installs OpenCode if needed and writes its configuration
-  for the server's models (the server's default model is OpenCode's default; `--default MODEL` chooses another), the helper agents (they call `user.Helper`, the loaded model's main helper) and Lemonade's MCP server (`~/.config/opencode/`, the old files are
-  backed up). Run it again after you change the models.
+  for the server's models (`user.Default`, the server's default model, is OpenCode's default; `--default MODEL`
+  chooses another), the helper agents (they call `user.Helper`, the loaded model's main helper) and Lemonade's MCP
+  server (`~/.config/opencode/`, the old files are backed up). Run it again after you change the models.
 - **Any OpenAI-compatible client:** `http://<server>:13305/api/v1` with the key from `sudo llm-provision key`.
 - **DeepSeek Harness** (optional): a coding agent with a web UI at `http://<server>:3080`, using the server's models
-  and MCP tools. Sign in once with the link in `journalctl -u llm-dsh | grep 'dsh web'`.
+  and MCP tools. Every models run sets its default model to `user.Default` (a model picked in dsh lasts until then).
+  Sign in once with the link in `journalctl -u llm-dsh | grep 'dsh web'`.
 - **ComfyUI** (optional): image generation on `127.0.0.1:8188` of the server; from another machine use an ssh tunnel
   (`ssh -L 8188:127.0.0.1:8188 <server>`).
 
@@ -283,10 +298,10 @@ catalog. The menus write it for you: only the changed values are replaced, your 
 is kept as `config.yaml.bak-llmprov-<time>`. You can also edit it and apply it without the menus:
 
 ```
-sudo llm-provision setup --apply [--dry-run]     # set up the system as the config file says
-sudo llm-provision setup --update [--dry-run]    # update everything
-sudo llm-provision models --apply [--dry-run]    # install, move and remove models as the config file says
-sudo llm-provision models --update [--dry-run]   # download changed model files
+sudo llm-provision setup --apply [--dry-run]     # set up what the config file changed (no upgrades)
+sudo llm-provision setup --update [--dry-run]    # update everything to the newest versions
+sudo llm-provision models --apply [--dry-run]    # install, move and remove models as the config file says (no updates)
+sudo llm-provision models --update [--dry-run]   # download newer files of installed models
 ```
 
 `--dry-run` shows what would be done and changes nothing; `--config FILE` uses another config file.
@@ -305,7 +320,8 @@ sudo llm-provision models --update [--dry-run]   # download changed model files
 | `/var/log/llm-provisioner.log` | a log of every change the tool made |
 
 Services: `lemond` (Lemonade), `llm-gpu-order` (orders the GPUs at boot for Vulkan and ROCm as `gpu_first` says,
-by default the iGPU first; it waits up to 10 s for every GPU to appear), `llm-helper` (loads the default model, points `user.Helper` at the loaded model's main helper and pins its helpers), and
+by default the iGPU first; it waits up to 10 s for every GPU to appear), `llm-helper` (loads the default model,
+points `user.Helper` at the loaded model's main helper and pins its helpers), and
 when turned on `llm-dsh`, `comfyui`, `llm-provisioner-firewall`, `earlyoom`.
 
 ## Building

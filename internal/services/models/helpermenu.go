@@ -67,6 +67,9 @@ func (m *menu) helpHelper(r config.Model) string {
 	for _, pk := range resolveHelpers(m.e, m.rows, r) {
 		fmt.Fprintf(&b, "%s %s\n  %s\n", hdr(roleLabel[pk.Role]), stDim.Render("("+roleJob[pk.Role]+")"), m.pickLine(pk))
 	}
+	if n := m.splitNote(r); n != "" {
+		b.WriteString("\n" + n + "\n")
+	}
 	rec, ok := recommendedHelper(m.rows)
 	b.WriteString("\n" + hdr("Default") + ": the main helper is the model itself.\n")
 	if ok {
@@ -76,7 +79,7 @@ func (m *menu) helpHelper(r config.Model) string {
 	b.WriteString(stDim.Render(selfDrawbacks) + "\n\n")
 	b.WriteString("Clients call the main helper by one fixed name, " + stVal.Render(HelperRouter) + ": llm-helper points it at the main helper of the model " +
 		"Lemonade has loaded (the default model's when none is) and keeps that model's helpers loaded. Image requests of a model without vision go " +
-		"through its router, user." + name(r) + "-Vision. Voice and speech-to-text models have their own slots: they never push a chat model out.\n")
+		"through its router, " + routerName(r) + ". Voice and speech-to-text models have their own slots: they never push a chat model out.\n")
 	if c := m.rowChange(r); c.sign == "*" && helpersChanged(r, m.orig[r.ID]) {
 		b.WriteString(stWarn.Render("Changed: applies when you apply.") + "\n")
 	}
@@ -180,4 +183,20 @@ func (m *menu) helperLines() []string {
 	n, why := loadedAtOnce(m.e, m.rows)
 	l = append(l, "  "+stDim.Render(fmt.Sprintf("Chat models loaded at once: %d (%s)", n, why)))
 	return l
+}
+
+// splitNote warns when a chat model runs on both GPUs at its context (layer split): nothing fits next to it, so a
+// separate main helper swaps with it on every helper job ("" = it runs on one GPU).
+func (m *menu) splitNote(r config.Model) string {
+	if !servedChat(r) || m.fit(r) != setBoth {
+		return ""
+	}
+	s := stWarn.Render(fmt.Sprintf("Split across both GPUs: at %s tokens %s needs more memory than the iGPU has, so it runs on the iGPU and the external GPU together (Vulkan, layer split; the backend chosen by bench does not apply).", ctxStr(ctxOf(r)), r.ID)) + "\n" +
+		"No other model fits next to it. A separate main helper is unloaded and loaded again with this model on every helper job (titles, summaries, subagent work), which costs more time than the helper saves; a separate vision helper swaps the same way on every image request."
+	if pk := resolveHelpers(m.e, m.rows, r)[0]; !pk.Self && !pk.none() {
+		s += "\n" + stWarn.Render("Remove the main helper "+pk.Model.ID+": set it to \"this model itself\" (HELPER, Enter, Main helper), or choose a smaller context (CTX) so the model fits on one GPU.")
+	} else {
+		s += "\nThe main helper is this model itself, which avoids the swapping. A smaller context (CTX) keeps it on one GPU."
+	}
+	return s
 }

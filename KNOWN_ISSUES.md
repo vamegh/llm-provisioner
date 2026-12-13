@@ -32,3 +32,17 @@ ranking) and the benchmark are not affected.
 file has no weight scale, which newer builds require. Upstream:
 [ggml-org/llama.cpp#33297](https://github.com/ggml-org/llama.cpp/issues/33297) (open). Its eval result is therefore
 incomplete and it has no rank.
+
+## Models added before the KV figure: unknown memory for some architectures
+
+Models added by the Update menu get `kv_gib_per_100k` from their GGUF header, and installed ones get it from their
+file at the first start of this version. The estimate does not cover caches with an indexer or compressed layers
+(DeepSeek-V4 `deepseek4`, GLM-5.3 `glm5-next`) or a sliding window without its layer pattern. Such a model keeps a
+fixed memory figure; the menu warns when its context is set above the recommended one, because the memory there is
+unknown.
+
+## dsh sessions started before the rename
+
+Model names changed to `user.<id>` in this version. A dsh session started earlier keeps the old name in its log,
+which Lemonade no longer has (dsh: `UNKNOWN_MODEL`). Pick a model in the session's model picker, or start a new
+session (new sessions start with `user.Default`).

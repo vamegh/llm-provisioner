@@ -22,6 +22,10 @@ func Install(e *env.Env) {
 	}
 	sys.Step("vLLM (Lemonade backend " + Backend + ")")
 	e.OS.PkgInstall("gcc") // PyTorch loads libgomp and Triton links its kernel launchers with the C toolchain
+	if !e.O.Updating && lemonade.BackendInstalled(e, Backend) {
+		sys.OK("Lemonade's %s backend installed (newer versions: setup --update)", Backend)
+		return
+	}
 	if e.O.DryRun {
 		sys.Dry("lemonade backends install %s (about 10 GB)", Backend)
 		return

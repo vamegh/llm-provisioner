@@ -18,3 +18,13 @@ func TestRegisterVersion(t *testing.T) {
 		}
 	}
 }
+
+// Apply removes the options of user.* models Lemonade no longer has; listed models (with or without "user.") and
+// registry models keep theirs.
+func TestStaleOptionKeys(t *testing.T) {
+	d := map[string]any{"user.gone": 1, "user.kept": 1, "user.Default": 1, "gemma4-it-e4b-FLM": 1}
+	got := staleOptionKeys(d, map[string]bool{"kept": true, "user.Default": true})
+	if len(got) != 1 || got[0] != "user.gone" {
+		t.Fatalf("%v", got)
+	}
+}

@@ -39,16 +39,28 @@ func backendMissing(e *env.Env, m config.Model) string {
 	return ""
 }
 
-// lemonadeID is the model's id in Lemonade: user.<name> for the models this tool registers, the registry name for
-// pulled ones.
+// lemonadeID is the model's id in Lemonade: user.<id> for the models this tool registers (the name it is
+// registered under now, see registeredName), the registry name for models pulled from Lemonade's registry.
 func lemonadeID(m config.Model) string {
 	if pulled(m) && m.PullRepo != "" {
-		return "user." + m.Pull
+		return "user." + pulledName(m)
 	}
 	if pulled(m) {
 		return m.Pull
 	}
-	return "user." + name(m)
+	return "user." + registeredName(m)
+}
+
+// pulledName is the user.* name of a model Lemonade pulls from a Hugging Face repo (pull_repo): the id; one pulled
+// by an older llm-provision keeps the name it has (renaming it would download it again).
+func pulledName(m config.Model) string {
+	if n := sys.StateGet("lemonade_name:" + m.ID); n != "" {
+		return n
+	}
+	if recordedDisk(m.ID) != "" {
+		return m.Pull
+	}
+	return m.ID
 }
 
 // LemonadeID is lemonadeID for other packages (dsh writes the model list).
@@ -68,6 +80,9 @@ func pullModel(e *env.Env, m config.Model) error {
 		return fmt.Errorf("lemonade %s: %v", strings.Join(args, " "), err)
 	}
 	record(m.ID, "system", nil)
+	if m.PullRepo != "" {
+		sys.StateSet("lemonade_name:"+m.ID, strings.TrimPrefix(lemonadeID(m), "user."))
+	}
 	return nil
 }
 
@@ -114,7 +129,9 @@ func helperOf(list []config.Model) (config.Model, bool) {
 }
 
 // routerName is the Lemonade name of the router for a main model.
-func routerName(m config.Model) string { return "user." + name(m) + "-Vision" }
+func routerName(m config.Model) string {
+	return "user." + strings.TrimPrefix(lemonadeID(m), "user.") + "-Vision"
+}
 
 // routerPolicy is the Lemonade collection.router policy for a main model without vision: text requests go to the
 // model itself, requests with images to the vision model.
@@ -180,7 +197,7 @@ func setupRouters(e *env.Env, list []config.Model) {
 			sys.Warn("router %s: an image request went to %q, not the vision model; not registered", n, d.Decision.RouteTo)
 			continue
 		}
-		if out, err := lemonade.Post(e, "/api/v1/pull", p); err != nil {
+		if out, err := lemonade.Post(e, routerRegister, p); err != nil {
 			sys.Warn("router %s: Lemonade did not register it (%v: %s)", n, err, sys.FirstLines(string(out), 2))
 			continue
 		}
@@ -260,6 +277,19 @@ func AgentModels(e *env.Env) []AgentModel {
 		out = append(out, AgentModel{ID: lemonadeID(m), Vision: m.Has("vision"), Ctx: ctx, Default: m.Default})
 		if routerOf[routerName(m)] {
 			out = append(out, AgentModel{ID: routerName(m), Vision: true, Ctx: ctx})
+		}
+	}
+	if t := DefaultTarget(); t != "" { // the fixed default name (follows the default model)
+		for _, m := range out {
+			if m.ID == t {
+				out = append(out, AgentModel{ID: DefaultRouter, Vision: m.Vision || routerOf[t+"-Vision"], Ctx: m.Ctx, Default: true})
+				break
+			}
+		}
+		for i := range out { // user.Default is the default the clients start with
+			if out[i].ID != DefaultRouter {
+				out[i].Default = false
+			}
 		}
 	}
 	if HelperTarget() != "" { // the fixed name of the main helper (follows the loaded model)

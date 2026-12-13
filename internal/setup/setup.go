@@ -64,7 +64,8 @@ func Summary(e *env.Env) {
 	fmt.Printf("  Optional:           vLLM %v, ComfyUI %v, dsh %v (port %d), NPU %v, earlyoom %v, zram %v\n", e.O.VLLM, e.O.ComfyUI, e.O.DSH, e.O.DSHPort, e.O.NPU, e.O.EarlyOOM, e.O.Zram)
 }
 
-// Apply sets up the system from the settings. The settings are saved in the config file first.
+// Apply sets up the system from the settings: what the settings changed and the parts that are missing. Parts that
+// are installed keep their version (setup --update takes new versions). The settings are saved in the config file.
 func Apply(e *env.Env) {
 	if !e.O.DryRun {
 		sys.NeedRoot("setup")
@@ -114,6 +115,8 @@ func Apply(e *env.Env) {
 // Update brings the system up to date: OS packages, ROCm, Lemonade, llama.cpp (rebuilt when there is a newer
 // tag), the tools and, when enabled, vLLM and ComfyUI. Models are updated in the models menu.
 func Update(e *env.Env) {
+	e.O.Updating = true
+	defer func() { e.O.Updating = false }()
 	if !e.O.DryRun {
 		sys.NeedRoot("setup --update")
 	}

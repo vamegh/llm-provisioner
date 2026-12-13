@@ -81,8 +81,13 @@ type Model struct {
 	Labels     []string `json:"labels"`
 }
 
-func Models(e *env.Env) ([]Model, error) {
-	b, err := lemonadeAPI(e, "/api/v1/models")
+func Models(e *env.Env) ([]Model, error) { return models(e, "/api/v1/models") }
+
+// AllModels lists every model Lemonade knows, also the ones that are not downloaded (show_all).
+func AllModels(e *env.Env) ([]Model, error) { return models(e, "/api/v1/models?show_all=true") }
+
+func models(e *env.Env, path string) ([]Model, error) {
+	b, err := lemonadeAPI(e, path)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +215,47 @@ func ConfigSet(e *env.Env, pairs ...string) {
 		cur[parts[len(parts)-1]] = autoType(kv[1])
 	}
 	writeJSONMap(e, paths.LemonadeConfig, d, "lemonade:lemonade")
+}
+
+// RecipeOptionsPrune removes the options of user.* models Lemonade does not know (known: the names it lists, with
+// or without "user."; service should be stopped). It returns the removed keys.
+func RecipeOptionsPrune(e *env.Env, known map[string]bool) []string {
+	d := ReadJSONMap(paths.LemonadeRecipes)
+	gone := staleOptionKeys(d, known)
+	if len(gone) == 0 || e.O.DryRun {
+		return gone
+	}
+	for _, k := range gone {
+		delete(d, k)
+	}
+	writeJSONMap(e, paths.LemonadeRecipes, d, "lemonade:lemonade")
+	return gone
+}
+
+// staleOptionKeys are the user.* keys of d whose model is not in known (sorted); other keys (registry models) stay.
+func staleOptionKeys(d map[string]any, known map[string]bool) []string {
+	var gone []string
+	for k := range d {
+		if strings.HasPrefix(k, "user.") && !known[k] && !known[strings.TrimPrefix(k, "user.")] {
+			gone = append(gone, k)
+		}
+	}
+	sort.Strings(gone)
+	return gone
+}
+
+// RecipeOptionsDelete removes a model's options from recipe_options.json (service should be stopped).
+func RecipeOptionsDelete(e *env.Env, key string) {
+	if e.O.DryRun {
+		sys.Dry("recipe options %s removed", key)
+		return
+	}
+	d := ReadJSONMap(paths.LemonadeRecipes)
+	if _, ok := d[key]; !ok {
+		return
+	}
+	delete(d, key)
+	writeJSONMap(e, paths.LemonadeRecipes, d, "lemonade:lemonade")
 }
 
 // RecipeOptionsSet merges per-model options into recipe_options.json (service should be stopped).

@@ -1,8 +1,7 @@
 package client
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,14 +102,44 @@ func TestTrimBackups(t *testing.T) {
 	}
 }
 
-// The server's default is the chat model loaded without a pin (the helper is pinned).
+// The server's default is user.Default, whether its model is loaded or not; it takes the context and vision of the
+// model it points at (with an image rule: images).
 func TestServerDefault(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"all_models_loaded":[{"model_name":"user.Small-Helper","pinned":true},{"model_name":"lemonade-kokoro-v1","pinned":false},{"model_name":"user.Big","pinned":false}]}`))
-	}))
-	defer srv.Close()
-	mods := []ManModel{{ID: "user.Big"}, {ID: "user.Small-Helper", Helper: true}}
-	if d := serverDefault(srv.URL, "", mods); d != "user.Big" {
+	var list []apiModel
+	if err := json.Unmarshal([]byte(`[{"id":"big","downloaded":true,"recipe":"llamacpp","recipe_options":{"ctx_size":262144}},
+		{"id":"user.vis","downloaded":true,"recipe":"llamacpp","labels":["vision"]},
+		{"id":"user.Default","recipe":"collection.router","components":["user.big","user.vis"],"routing":{"default_model":"user.big"}},
+		{"id":"user.big-Vision","recipe":"collection.router","components":["user.big","user.vis"],"routing":{"default_model":"user.big"}},
+		{"id":"user.huihui-ai-abl-27b","downloaded":true,"recipe":"llamacpp"}]`), &list); err != nil {
+		t.Fatal(err)
+	}
+	mods := toModels(list)
+	if d := serverDefault(mods); d != "user.Default" {
 		t.Fatalf("default %q", d)
+	}
+	for _, m := range mods {
+		switch m.ID {
+		case "user.Default":
+			if m.Context != 262144 || !m.Vision {
+				t.Errorf("user.Default %+v", m)
+			}
+		case "user.big-Vision":
+			if m.Context != 262144 || !m.Vision {
+				t.Errorf("vision router %+v", m)
+			}
+		case "user.huihui-ai-abl-27b":
+			if !m.Uncensored {
+				t.Errorf("abl id not marked: %+v", m)
+			}
+		}
+	}
+	var rest []ManModel
+	for _, m := range mods {
+		if m.ID != "user.Default" {
+			rest = append(rest, m)
+		}
+	}
+	if serverDefault(rest) != "" {
+		t.Error("no user.Default: no server default")
 	}
 }

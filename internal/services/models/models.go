@@ -235,10 +235,25 @@ func hfSize(repo, p string) int64 {
 	return 0
 }
 
-func modelPullOne(e *env.Env, m config.Model) bool {
+func modelPullOne(e *env.Env, m config.Model, list []lemonade.Model) bool {
 	sys.Info("[%s] %s", m.ID, m.Description)
+	if !pulled(m) && recordedDisk(m.ID) == diskOf(m) { // installed where it should be: no download, no network
+		done, err := keepModel(e, m, list)
+		if err != nil {
+			sys.Errl("[%s] failed: %v (re-run 'models' to resume)", m.ID, err)
+			return false
+		}
+		if done {
+			sys.OK("[%s] ready on the %s disk (newer files: Update, installed models)", m.ID, diskOf(m))
+			return true
+		}
+	}
 	place := placeModel
 	if pulled(m) {
+		if _, dl := lemonadeState(m, list); dl && recordedDisk(m.ID) != "" { // installed: pulling again would download it again (Lemonade fetches a newer commit, FastFlowLM the whole model)
+			sys.OK("[%s] ready (downloaded by Lemonade; newer versions: Update, installed models)", m.ID)
+			return true
+		}
 		place = pullModel
 	}
 	if err := place(e, m); err != nil {
@@ -254,9 +269,17 @@ func modelPullOne(e *env.Env, m config.Model) bool {
 }
 
 func modelsWriteOptions(e *env.Env) {
+	known := map[string]bool{} // every model Lemonade knows (also not downloaded), read before it stops
+	all, listErr := lemonade.AllModels(e)
+	for _, l := range all {
+		known[l.ID] = true
+	}
 	lemonade.Stop()
 	for _, i := range e.Selected {
 		m := e.O.Catalog[i]
+		if old := renamedNow[m.ID]; old != "" && !nameInUse(m.ID, old) { // the options of the old name
+			lemonade.RecipeOptionsDelete(e, "user."+old)
+		}
 		if pulled(m) { // Lemonade's own recipe (kokoro, whispercpp, vllm, flm): no llama.cpp options
 			if o := modelOpts(e, m); servedChat(m) && o.Ctx > 0 { // chat models of vLLM / the NPU: their context
 				lemonade.RecipeOptionsSet(e, lemonadeID(m), map[string]any{"ctx_size": o.Ctx})
@@ -264,6 +287,15 @@ func modelsWriteOptions(e *env.Env) {
 			continue
 		}
 		writeLlamaOptions(e, m)
+	}
+	if listErr == nil && len(all) > 0 { // options left by models that no longer exist in Lemonade (older renames)
+		for _, k := range lemonade.RecipeOptionsPrune(e, known) {
+			if e.O.DryRun {
+				sys.Dry("recipe options %s removed (Lemonade has no such model)", k)
+			} else {
+				sys.Info("recipe options %s removed (Lemonade has no such model)", k)
+			}
+		}
 	}
 	n, why := loadedAtOnce(e, e.O.Catalog)
 	sys.Info("chat models loaded at once: %d (%s)", n, why)
@@ -275,7 +307,19 @@ func modelsWriteOptions(e *env.Env) {
 		sys.Warn("Lemonade slow to restart")
 	}
 	registerHelperRouter(e, e.O.Catalog)
+	registerDefaultRouter(e, installedList(e))
 	restartHelperWatch(e)
+}
+
+// installedList is the catalog's models set to install.
+func installedList(e *env.Env) []config.Model {
+	var l []config.Model
+	for _, m := range e.O.Catalog {
+		if m.Install {
+			l = append(l, m)
+		}
+	}
+	return l
 }
 
 // restartHelperWatch starts llm-helper.service again: it loads the default model and serves the helpers of the
@@ -296,7 +340,7 @@ func restartHelperWatch(e *env.Env) {
 func writeLlamaOptions(e *env.Env, m config.Model) {
 	o := modelOpts(e, m)
 	args := strings.TrimSpace(o.Args + " -ngl all -fit off " + m.SamplingInUse().Args())
-	lemonade.RecipeOptionsSet(e, "user."+name(m), map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device})
+	lemonade.RecipeOptionsSet(e, lemonadeID(m), map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device})
 }
 
 // RewriteOptions writes the Lemonade load options of the given installed llama.cpp models again (after
@@ -378,8 +422,15 @@ func Install(e *env.Env) bool {
 		return true
 	}
 	failed := 0
+	var list []lemonade.Model
+	if !e.O.DryRun {
+		var err error
+		if list, err = lemonade.Models(e); err != nil {
+			sys.Warn("Lemonade's model list: %v (models Lemonade pulls are pulled again)", err)
+		}
+	}
 	for _, i := range e.Selected {
-		if !modelPullOne(e, e.O.Catalog[i]) {
+		if !modelPullOne(e, e.O.Catalog[i], list) {
 			failed++
 		}
 	}

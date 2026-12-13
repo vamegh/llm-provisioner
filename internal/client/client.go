@@ -34,7 +34,7 @@ type ManModel struct {
 // Options are the llm-client settings (command-line flags).
 type Options struct {
 	URL       string // Lemonade address, http://host:13305 (or with /api/v1)
-	Default   string // default model id (default: the server's default model, else the first installed model that is not uncensored)
+	Default   string // default model id (default: user.Default, the server's router to its default model; else the first installed model that is not uncensored)
 	APIKey    string // Lemonade API key ("" = ask, "none" = no key)
 	NoInstall bool   // only write the configuration
 	DryRun    bool
@@ -50,6 +50,10 @@ type apiModel struct {
 	RecipeOptions struct {
 		CtxSize int `json:"ctx_size"`
 	} `json:"recipe_options"`
+	Components []string `json:"components"` // routers: their models
+	Routing    struct {
+		Default string `json:"default_model"`
+	} `json:"routing"`
 }
 
 // apiBase returns the API address: http://host:13305 becomes http://host:13305/api/v1.
@@ -62,7 +66,25 @@ func apiBase(u string) string {
 }
 
 // toModels turns the API list into the models of the configuration: installed models only, sorted by id.
+// A router (user.Default, the vision routers) gets the context and vision of the model it sends text to (with an
+// image rule it takes images); user.Helper follows the loaded model and keeps the defaults.
 func toModels(list []apiModel) []ManModel {
+	byID := map[string]apiModel{}
+	for _, m := range list {
+		byID[m.ID] = m
+		byID["user."+strings.TrimPrefix(m.ID, "user.")] = m // Lemonade lists path-registered models without user.
+	}
+	for i, m := range list {
+		if t, ok := byID[m.Routing.Default]; ok && m.Recipe == "collection.router" && m.ID != helperName {
+			if list[i].RecipeOptions.CtxSize = t.RecipeOptions.CtxSize; list[i].RecipeOptions.CtxSize == 0 {
+				list[i].RecipeOptions.CtxSize = t.ContextLength
+			}
+			list[i].Labels = append(append([]string(nil), t.Labels...), m.Labels...)
+			if len(m.Components) > 1 {
+				list[i].Labels = append(list[i].Labels, "vision")
+			}
+		}
+	}
 	var out []ManModel
 	for _, m := range list {
 		router := m.Recipe == "collection.router"
@@ -84,9 +106,9 @@ func toModels(list []apiModel) []ManModel {
 			outTok = max(ctx/4, 4096)
 		}
 		up := strings.ToUpper(m.ID)
-		unc := strings.Contains(up, "ABLITERATED") || strings.Contains(up, "UNCENSORED")
+		unc := strings.Contains(up, "ABLITERATED") || strings.Contains(up, "UNCENSORED") || strings.Contains(up, ".ABL-") || strings.Contains(up, "-ABL-") // ids: huihui-ai-abl-...
 		helper := m.ID == helperName
-		vision := router && !helper // a vision router; user.Helper follows the loaded model
+		vision := router && !helper && m.ID != defaultName // a vision router; user.Helper follows the loaded model, user.Default its target
 		for _, l := range m.Labels {
 			if l == "vision" {
 				vision = true
@@ -118,31 +140,15 @@ func fetchModels(base, key string) ([]apiModel, error) {
 	return r.Data, nil
 }
 
-// serverDefault is the server's default model: the chat model Lemonade has loaded without a pin (llm-provision
-// loads its default model that way after every start; the helper is the pinned one). "" = none is loaded.
-func serverDefault(base, key string, mods []ManModel) string {
-	h := map[string]string{}
-	if key != "" {
-		h["Authorization"] = "Bearer " + key
-	}
-	b, err := sys.HTTPGet(base+"/health", h)
-	if err != nil {
-		return ""
-	}
-	var r struct {
-		Loaded []struct {
-			Model  string `json:"model_name"`
-			Pinned bool   `json:"pinned"`
-		} `json:"all_models_loaded"`
-	}
-	if json.Unmarshal(b, &r) != nil {
-		return ""
-	}
-	for _, l := range r.Loaded {
-		for _, m := range mods {
-			if !l.Pinned && !m.Helper && !m.Router && (l.Model == m.ID || "user."+l.Model == m.ID) {
-				return m.ID
-			}
+// defaultName is the server's fixed name for its default model: llm-provision's router user.Default, which points
+// at the model set as default there (whether it is loaded or not).
+const defaultName = "user.Default"
+
+// serverDefault is user.Default when the server has it ("" = an older server without it).
+func serverDefault(mods []ManModel) string {
+	for _, m := range mods {
+		if m.ID == defaultName {
+			return m.ID
 		}
 	}
 	return ""
@@ -192,8 +198,8 @@ func Run(o *Options) {
 	}
 	def := o.Default
 	if def == "" {
-		if def = serverDefault(url, key, mods); def != "" {
-			sys.Info("default model: %s (the server's default model)", def)
+		if def = serverDefault(mods); def != "" {
+			sys.Info("default model: %s (the server's default model, whether it is loaded or not)", def)
 		}
 	}
 	if def == "" {

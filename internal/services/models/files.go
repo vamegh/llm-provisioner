@@ -2,7 +2,7 @@ package models
 
 // Model files: the tool downloads every model from Hugging Face into a folder on the disk
 // chosen for it (disk: system -> paths.ModelsDir, disk: data -> <data_mount>/models) and registers it with
-// Lemonade by path (POST /api/v1/models/register, source local_path, name user.<lemonade_name>). A move is: put the
+// Lemonade by path (POST /api/v1/models/register, source local_path, name user.<id>). A move is: put the
 // files on the new disk, register again under the same name, remove the old copies. The state file records, per
 // model, its disk and the files it owns, so a delete or move never touches files another model still uses.
 
@@ -45,26 +45,71 @@ func root(e *env.Env, disk string) (string, error) {
 	return "", fmt.Errorf("disk must be system or data (got %q)", disk)
 }
 
-// name is the model's name in Lemonade (registered as user.<name>). The helper's name ends in -Helper (llm-client
-// finds the helper by it), so it follows the helper mark (h in the menu).
-func name(m config.Model) string {
-	n := m.LemonadeName
-	if n == "" {
-		n = m.ID
-	}
-	n = strings.TrimSuffix(n, "-Helper")
-	if m.Helper {
-		n += "-Helper"
-	}
-	return n
-}
+// name is the model's name in Lemonade (registered as user.<name>): the catalog id, for every model this tool
+// registers.
+func name(m config.Model) string { return m.ID }
 
-// registeredName is the name the model was last registered under in Lemonade (name() when not recorded).
+// registeredName is the name the model was last registered under in Lemonade (name() when not recorded). Before the
+// next models --apply it can be an older name (an older llm-provision named models by lemonade_name); apply
+// registers the model under name() and removes the old entry.
 func registeredName(m config.Model) string {
 	if n := sys.StateGet("lemonade_name:" + m.ID); n != "" {
 		return n
 	}
 	return name(m)
+}
+
+// renamedNow are the models apply registered under a new name in this run (id -> old name): their old recipe
+// options are removed (modelsWriteOptions).
+var renamedNow = map[string]string{}
+
+// moveToNewName moves the files of a source: model from the folder of its old Lemonade name to the folder of the
+// new one below r (same disk: a rename, no download) and records the new paths. Models with hf: file lists keep
+// their folders (the folder does not follow the name).
+func moveToNewName(e *env.Env, m config.Model, r string) {
+	old := registeredName(m)
+	if old == name(m) || m.Source == "" || m.HF != nil || e.O.DryRun {
+		return
+	}
+	from, to := r+"/"+old+"/", r+"/"+name(m)+"/"
+	files := recordedFiles(m.ID)
+	moved := false
+	for i, f := range files {
+		if !strings.HasPrefix(f, from) {
+			continue
+		}
+		nf := to + strings.TrimPrefix(f, from)
+		if sys.FileExists(f) {
+			mkdirs(e, filepath.Dir(nf))
+			if err := os.Rename(f, nf); err != nil {
+				sys.Warn("[%s] could not move %s to %s (%v); it is downloaded again", m.ID, f, nf, err)
+				continue
+			}
+			moved = true
+		}
+		files[i] = nf
+	}
+	if !moved {
+		return
+	}
+	record(m.ID, recordedDisk(m.ID), files)
+	removeEmptyDirs(strings.TrimSuffix(from, "/"))
+	sys.Info("[%s] files moved to %s (Lemonade name user.%s -> user.%s)", m.ID, strings.TrimSuffix(to, "/"), old, name(m))
+}
+
+// removeEmptyDirs removes empty folders below and including d (deepest first; folders with files stay).
+func removeEmptyDirs(d string) {
+	var dirs []string
+	_ = filepath.WalkDir(d, func(p string, x os.DirEntry, err error) error {
+		if err == nil && x.IsDir() {
+			dirs = append(dirs, p)
+		}
+		return nil
+	})
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, x := range dirs {
+		_ = os.Remove(x)
+	}
 }
 
 type dlFile struct{ repo, rel, dest string } // rel: path in the repo
@@ -210,6 +255,7 @@ func record(id, disk string, files []string) {
 }
 
 func forget(id string) {
+	sys.StateSet("model_ckpt:"+id, "")
 	sys.StateSet("model_disk:"+id, "")
 	sys.StateSet("model_files:"+id, "")
 	sys.StateSet("model_oids:"+id, "")
@@ -269,6 +315,11 @@ func placeModel(e *env.Env, m config.Model) (err error) {
 	p, err := planFiles(e, m, r)
 	if err != nil {
 		return err
+	}
+	if d := recordedDisk(m.ID); d != "" { // registered under an older name: its folder follows the new name
+		if dr, err := root(e, d); err == nil {
+			moveToNewName(e, m, dr)
+		}
 	}
 	old := recordedDisk(m.ID)
 	oldFiles := recordedFiles(m.ID)
@@ -330,6 +381,18 @@ func placeModel(e *env.Env, m config.Model) (err error) {
 	}
 	if oldRoot != "" {
 		removeFiles(e, m.ID, oldFiles, oldRoot)
+	} else if renamedNow[m.ID] != "" { // files of the old name that the new one does not use (README-<old name>.txt)
+		keep := map[string]bool{}
+		for _, f := range owned {
+			keep[f] = true
+		}
+		var stale []string
+		for _, f := range oldFiles {
+			if !keep[f] && strings.Contains(filepath.Base(f), renamedNow[m.ID]) {
+				stale = append(stale, f)
+			}
+		}
+		removeFiles(e, m.ID, stale, r)
 	}
 	if !e.O.DryRun {
 		record(m.ID, want, owned)
@@ -367,13 +430,96 @@ func register(e *env.Env, m config.Model, p fileplan) error {
 		}
 		return fmt.Errorf("register: %v: %s", err, out)
 	}
-	if old := registeredName(m); old != name(m) && !nameInUse(m.ID, old) { // the name changed: remove the old entry (unless another model is registered under it)
-		if err := lemonade.CLI("delete", old); err != nil {
-			sys.Warn("[%s] Lemonade did not delete the old entry user.%s (%v)", m.ID, old, err)
+	if old := registeredName(m); old != name(m) { // the name changed: remove the old entry (unless another model is registered under it)
+		renamedNow[m.ID] = old
+		if !nameInUse(m.ID, old) {
+			if err := lemonade.CLI("delete", "user."+old); err != nil {
+				sys.Warn("[%s] Lemonade did not delete the old entry user.%s (%v)", m.ID, old, err)
+			}
 		}
+		sys.OK("[%s] Lemonade name user.%s -> user.%s", m.ID, old, name(m))
 	}
 	sys.StateSet("lemonade_name:"+m.ID, name(m))
+	b, _ := json.Marshal(map[string]string{"main": p.main, "mmproj": p.mmproj})
+	sys.StateSet("model_ckpt:"+m.ID, string(b))
 	return nil
+}
+
+// recordedPlan is the registered main and mmproj file of an installed model: recorded at registration, else read
+// from Lemonade's entry (an older llm-provision did not record them). ok = false when neither knows them.
+func recordedPlan(e *env.Env, m config.Model) (fileplan, bool) {
+	var c map[string]string
+	if json.Unmarshal([]byte(sys.StateGet("model_ckpt:"+m.ID)), &c) != nil || c["main"] == "" {
+		b, err := lemonade.Get(e, "/api/v1/models/"+lemonadeID(m))
+		var r struct {
+			Checkpoints map[string]string `json:"checkpoints"`
+		}
+		if err != nil || json.Unmarshal(b, &r) != nil || !filepath.IsAbs(r.Checkpoints["main"]) {
+			return fileplan{}, false
+		}
+		c = r.Checkpoints
+	}
+	return fileplan{main: c["main"], mmproj: c["mmproj"]}, true
+}
+
+// keepModel is models --apply for an installed model on the disk it is set to: no network. A model registered under
+// an older name moves to the folder of its id and is registered under it; a model Lemonade does not list is
+// registered again from its recorded files. done = false: its files are not all there (or not known), so it is
+// placed like a new install (placeModel).
+func keepModel(e *env.Env, m config.Model, list []lemonade.Model) (done bool, err error) {
+	r, err := root(e, diskOf(m))
+	if err != nil {
+		return false, err
+	}
+	p, ok := recordedPlan(e, m)
+	if !ok {
+		return false, nil
+	}
+	old := registeredName(m)
+	if old != name(m) && m.Source != "" && m.HF == nil { // the folder follows the name
+		from, to := r+"/"+old+"/", r+"/"+name(m)+"/"
+		moveToNewName(e, m, r)
+		p.main, p.mmproj = strings.Replace(p.main, from, to, 1), strings.Replace(p.mmproj, from, to, 1)
+	}
+	for _, f := range recordedFiles(m.ID) {
+		if !strings.HasSuffix(f, ".part") && !sys.FileExists(f) && !e.O.DryRun {
+			sys.Warn("[%s] %s is missing: downloading the model's missing files", m.ID, f)
+			return false, nil
+		}
+	}
+	if known, _ := lemonadeState(m, list); known && old == name(m) {
+		return true, nil // registered under its id, files there: nothing to do
+	}
+	if err := register(e, m, p); err != nil {
+		return true, err
+	}
+	if old := renamedNow[m.ID]; old != "" { // README-<old name>.txt of hf: models becomes README-<id>.txt
+		files := recordedFiles(m.ID)
+		if m.HF != nil && m.HF.Readme != "" && !e.O.DryRun {
+			f := filepath.Join(filepath.Dir(p.main), "README-"+name(m)+".txt")
+			sys.WriteFile(f, m.HF.Readme+"\n", 0644, "")
+			if !sys.ContainsStr(files, f) {
+				record(m.ID, diskOf(m), append(files, f))
+			}
+		}
+		var stale []string
+		for _, f := range recordedFiles(m.ID) {
+			if strings.Contains(filepath.Base(f), old) && strings.HasPrefix(filepath.Base(f), "README-") {
+				stale = append(stale, f)
+			}
+		}
+		if len(stale) > 0 {
+			removeFiles(e, m.ID, stale, r)
+			var keep []string
+			for _, f := range recordedFiles(m.ID) {
+				if !sys.ContainsStr(stale, f) {
+					keep = append(keep, f)
+				}
+			}
+			record(m.ID, diskOf(m), keep)
+		}
+	}
+	return true, nil
 }
 
 // removeFiles deletes the given files of a model below r, except files another model still uses, then empty folders.

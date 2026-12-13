@@ -2,6 +2,7 @@ package models
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,18 +12,20 @@ import (
 	"llm-provisioner/internal/sys"
 )
 
-// The helper's Lemonade name ends in -Helper and follows the mark.
-func TestHelperName(t *testing.T) {
-	m := config.Model{ID: "x", LemonadeName: "Small-Helper"}
-	if name(m) != "Small" {
-		t.Fatalf("unmarked: %s", name(m))
+// The Lemonade name is the id, also for the recommended helper; an obsolete lemonade_name is ignored.
+func TestNameIsID(t *testing.T) {
+	sys.StatePath = filepath.Join(t.TempDir(), "state.json")
+	if n := name(config.Model{ID: "x", LemonadeName: "Small-Helper", Helper: true}); n != "x" {
+		t.Fatalf("name %s", n)
 	}
-	m.Helper = true
-	if name(m) != "Small-Helper" {
-		t.Fatalf("marked: %s", name(m))
+	m := config.Model{ID: "pub-x", Source: "pub/r:Q4"}
+	sys.StateSet("lemonade_name:pub-x", "Old-Name") // registered by an older version: apply renames it
+	if lemonadeID(m) != "user.Old-Name" || routerName(m) != "user.Old-Name-Vision" {
+		t.Fatalf("before apply: %s %s", lemonadeID(m), routerName(m))
 	}
-	if n := name(config.Model{ID: "y", Helper: true}); n != "y-Helper" {
-		t.Fatalf("by id: %s", n)
+	sys.StateSet("lemonade_name:pub-x", "pub-x")
+	if lemonadeID(m) != "user.pub-x" {
+		t.Fatalf("after apply: %s", lemonadeID(m))
 	}
 }
 
@@ -326,7 +329,7 @@ func TestSetDefaultState(t *testing.T) {
 	sys.SetMode(true, true) // dry run: nothing is written
 	setDefaultModel(e, list)
 	sys.SetMode(false, true)
-	if d, ok := defaultOf(list); !ok || lemonadeID(d) != "user.A" {
+	if d, ok := defaultOf(list); !ok || lemonadeID(d) != "user.a" {
 		t.Fatalf("default %v %v", d, ok)
 	}
 }

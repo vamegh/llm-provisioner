@@ -165,19 +165,24 @@ func Install(e *env.Env) {
 	for _, sd := range strings.Fields(comfyModelSD) {
 		sys.EnsureDir(0755, "", comfyModels+"/"+sd)
 	}
-	comfyGit(comfyRepo, comfyCode)
-	comfyGit(comfyGGUF, comfyBase+"/custom_nodes/ComfyUI-GGUF")
-	if !e.O.DryRun {
-		_ = sys.Run("chown", "-R", comfyUser+":"+comfyUser, comfyBase+"/custom_nodes/ComfyUI-GGUF") // created by this tool
+	installed := sys.IsDir(comfyCode+"/.git") && sys.IsDir(comfyBase+"/custom_nodes/ComfyUI-GGUF/.git") && sys.FileExists(comfyVenv+"/bin/python")
+	if installed && !e.O.Updating {
+		sys.OK("ComfyUI installed (newer code and PyTorch: setup --update)")
+	} else {
+		comfyGit(comfyRepo, comfyCode)
+		comfyGit(comfyGGUF, comfyBase+"/custom_nodes/ComfyUI-GGUF")
+		if !e.O.DryRun {
+			_ = sys.Run("chown", "-R", comfyUser+":"+comfyUser, comfyBase+"/custom_nodes/ComfyUI-GGUF") // created by this tool
+		}
+		if !sys.FileExists(comfyVenv + "/bin/python") {
+			sys.Must("python3", "-m", "venv", comfyVenv)
+		}
+		sys.Info("installing PyTorch (ROCm) from %s (about 5 GB)", Index(e))
+		comfyPip("--upgrade", "pip")
+		comfyPip("--upgrade", "--index-url", Index(e), "torch", "torchvision", "torchaudio")
+		comfyPip("-r", comfyCode+"/requirements.txt")
+		comfyPip("-r", comfyBase+"/custom_nodes/ComfyUI-GGUF/requirements.txt")
 	}
-	if !sys.FileExists(comfyVenv + "/bin/python") {
-		sys.Must("python3", "-m", "venv", comfyVenv)
-	}
-	sys.Info("installing PyTorch (ROCm) from %s (about 5 GB)", Index(e))
-	comfyPip("--upgrade", "pip")
-	comfyPip("--upgrade", "--index-url", Index(e), "torch", "torchvision", "torchaudio")
-	comfyPip("-r", comfyCode+"/requirements.txt")
-	comfyPip("-r", comfyBase+"/custom_nodes/ComfyUI-GGUF/requirements.txt")
 	var y strings.Builder
 	fmt.Fprintf(&y, "# Managed by llm-provision: shared model folders for ComfyUI.\nllm_provisioner:\n  base_path: %s\n", comfyModels)
 	for _, sd := range strings.Fields(comfyModelSD) {

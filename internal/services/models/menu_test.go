@@ -314,8 +314,12 @@ func TestMenuUpdateScreen(t *testing.T) {
 	if m.md != mdUpdate || m.hub.screen != uHome {
 		t.Fatalf("md %d", m.md)
 	}
-	m.Update(hubChangedMsg{changed: []Changed{{Model: m.rows[0], Files: 2, Of: 4, GB: 50}, {Model: m.rows[2], Unknown: true}}})
-	if !strings.Contains(screen(m), "1 with changed files") {
+	npu := config.Model{ID: "npu", Pull: "x-FLM", Recipe: "flm"}
+	m.Update(hubChangedMsg{changed: []Changed{{Model: m.rows[0], Files: 2, Of: 4, GB: 50}, {Model: m.rows[2], Unknown: true}, {Model: npu, Note: "not checked"}}})
+	if m.updSel[2] {
+		t.Fatal("the NPU model (not checked) must not be ticked: Enter would download it again")
+	}
+	if !strings.Contains(screen(m), "1 with newer files") {
 		t.Fatalf("home:\n%s", screen(m))
 	}
 	m.Update(key("enter"))

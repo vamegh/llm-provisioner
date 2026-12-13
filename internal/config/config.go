@@ -70,9 +70,12 @@ type Options struct {
 	APIKey        string // auto | none | KEY (never saved in the config)
 	Help          bool
 	Positional    []string
-	Apply, Update bool   // --apply / --update: run without the TUI
-	Quick         bool   // eval --quick
-	Tests         string // perplexity --test=hellaswag|winogrande|both ("" = both)
+	Apply, Update bool // --apply / --update: run without the TUI
+	// Updating: setup is updating (--update, the Update button): installed parts move to their newest version.
+	// Apply (false) only sets up what the settings changed and installs missing parts; installed ones stay as they are.
+	Updating bool
+	Quick    bool   // eval --quick
+	Tests    string // perplexity --test=hellaswag|winogrande|both ("" = both)
 	// Catalog is the model list in use: the config file's model_catalog merged with the built-in list.
 	Catalog []Model
 }
