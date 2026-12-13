@@ -255,14 +255,15 @@ func modelsVerify(e *env.Env, v *sys.Checker) {
 		}
 	}
 	in := func(id string) bool { return have[strings.TrimPrefix(id, "user.")] }
-	h, ok := models.Helper(e)
-	switch {
-	case !ok:
-		v.Pass("no helper model set to install (models menu)")
-	case in(models.LemonadeID(h)):
-		v.Pass("helper model %s is in Lemonade (chat models loaded at once: %s)", models.LemonadeID(h), lemonade.MaxLoaded())
+	switch t := models.HelperTarget(); {
+	case !sys.Quiet("systemctl", "is-active", "--quiet", models.HelperUnit):
+		v.Fail("%s is not running: %s does not follow the loaded model (journalctl -u %s)", models.HelperUnit, models.HelperRouter, models.HelperUnit)
+	case t == "":
+		v.Warn("%s is not registered yet (%s registers it when a chat model is loaded)", models.HelperRouter, models.HelperUnit)
+	case in(models.HelperRouter):
+		v.Pass("%s points at %s (chat models loaded at once: %s)", models.HelperRouter, t, lemonade.MaxLoaded())
 	default:
-		v.Warn("helper model %s is set to install but not in Lemonade yet (sudo llm-provision models)", models.LemonadeID(h))
+		v.Fail("%s is recorded (-> %s) but Lemonade does not list it (sudo systemctl restart %s)", models.HelperRouter, t, models.HelperUnit)
 	}
 	for _, r := range models.RouterNames() {
 		if in(r) {

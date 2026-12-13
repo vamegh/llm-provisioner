@@ -563,6 +563,9 @@ func LoadedModel(e *env.Env) string {
 	return h.ModelLoaded
 }
 
+// Get reads a path of the local Lemonade API (with the API key).
+func Get(e *env.Env, path string) ([]byte, error) { return lemonadeAPI(e, path) }
+
 // Post sends a JSON body to the local Lemonade API and returns the answer.
 func Post(e *env.Env, path string, body any) ([]byte, error) {
 	return PostWait(e, path, body, 60*time.Second)

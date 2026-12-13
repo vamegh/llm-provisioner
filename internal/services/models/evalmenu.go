@@ -539,37 +539,6 @@ func (m *menu) helpEval() string {
 	return s
 }
 
-// toggleHelper makes the chat model under the cursor the helper (only one is); on the helper it removes the mark.
-func (m *menu) toggleHelper() {
-	r, ok := m.curModel()
-	if !ok {
-		m.msg = "move the cursor to a model first"
-		return
-	}
-	if !llamaChat(*r) {
-		m.msg = r.ID + " cannot be the helper: the helper is a llama.cpp (GGUF) chat model"
-		return
-	}
-	if r.Helper {
-		r.Helper = false
-		m.msg = r.ID + " is no longer the helper (after apply there is none)"
-		return
-	}
-	if !r.Install {
-		m.toggleInstall()
-		if !r.Install {
-			return
-		}
-	}
-	for i := range m.rows {
-		m.rows[i].Helper = false
-	}
-	r.Helper = true
-	_, why := pairing(m.e, m.chosen())
-	m.msg = r.ID + " becomes the helper on apply: " + why
-	m.rebuild()
-}
-
 // toggleDefault makes the chat model under the cursor the default (only one is); on the default it removes the mark.
 func (m *menu) toggleDefault() {
 	r, ok := m.curModel()
@@ -642,38 +611,6 @@ func (m *menu) chosen() []config.Model {
 		if r.Install {
 			l = append(l, r)
 		}
-	}
-	return l
-}
-
-// helperChange is the helper before and after the pending changes ("" = none).
-func (m *menu) helperChange() (was, now string) {
-	for _, r := range m.rows {
-		if m.orig[r.ID].Helper {
-			was = r.ID
-		}
-		if r.Helper {
-			now = r.ID
-		}
-	}
-	return
-}
-
-// helperLines are the helper part of the apply screen: the change and whether the helper fits next to the main
-// models (when not, every helper call reloads the main model).
-func (m *menu) helperLines() []string {
-	was, now := m.helperChange()
-	var l []string
-	if was != now {
-		l = append(l, "  "+stVal.Render(fmt.Sprintf("Helper: %s → %s", sys.OrStr(was, "none"), sys.OrStr(now, "none"))))
-	}
-	if h, ok := helperOf(m.chosen()); ok {
-		n, why := pairing(m.e, m.chosen())
-		st := stDim
-		if n == 1 {
-			st = stWarn
-		}
-		l = append(l, "  "+st.Render("Helper "+h.ID+": "+why))
 	}
 	return l
 }

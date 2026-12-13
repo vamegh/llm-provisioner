@@ -26,33 +26,57 @@ func TestHelperName(t *testing.T) {
 	}
 }
 
-// h makes the model under the cursor the helper (it is ticked), the old helper loses the mark, apply shows it.
-func TestMenuHelperKey(t *testing.T) {
+// HELPER: Enter lists the roles, Enter on a role the models it can use ("this model itself" first, the recommended
+// helper next); a choice is a pending change shown on the apply screen; h opens the keys page.
+func TestMenuHelperField(t *testing.T) {
 	m := testMenu(t, true)
-	old := m.goTo(t, "qwen35-4b-helper")
-	old.Install = true
-	r := m.goTo(t, "qwen38-27b")
-	m.Update(key("h"))
-	if !r.Helper || !r.Install || old.Helper {
-		t.Fatalf("helper: new %v (install %v), old %v; msg %q", r.Helper, r.Install, old.Helper, m.msg)
+	h := m.goTo(t, "unsloth-qwen35-4b-helper")
+	h.Install = true
+	r := m.goTo(t, "unsloth-qwen38-27b")
+	r.Install = true
+	m.col = colHelper
+	if s := m.helpHelper(*r); !strings.Contains(s, "Recommended") || !strings.Contains(s, "unsloth-qwen35-4b-helper") || !strings.Contains(s, "waits behind your own requests") {
+		t.Fatalf("HELPER help:\n%s", s)
 	}
-	if !m.pending() {
-		t.Fatal("a helper change is a pending change")
+	m.Update(key("enter"))
+	if m.md != mdAct || len(m.acts) != 4 || !strings.Contains(m.acts[0].label, "this model itself") {
+		t.Fatalf("roles: md %v acts %+v", m.md, m.acts)
+	}
+	m.Update(key("enter")) // main helper
+	if m.helperRole != roleMain || !strings.Contains(m.acts[0].label, "this model itself") || !strings.Contains(m.acts[1].label, "unsloth-qwen35-4b-helper (recommended)") {
+		t.Fatalf("main helper list: %+v", m.acts)
+	}
+	m.Update(key("down"))
+	m.Update(key("enter"))
+	if r.Helpers == nil || r.Helpers.Main != "unsloth-qwen35-4b-helper" || m.md != mdNone || !m.pending() {
+		t.Fatalf("chosen: %+v md %v msg %q", r.Helpers, m.md, m.msg)
+	}
+	if m.helperCell(*r) != "✓" {
+		t.Fatalf("cell %q", m.helperCell(*r))
 	}
 	m.Update(key("a"))
-	if s := screen(m); !strings.Contains(s, "Helper: qwen35-4b-helper → qwen38-27b") {
+	if s := screen(m); !strings.Contains(s, "Helpers of unsloth-qwen38-27b: main helper unsloth-qwen35-4b-helper") {
 		t.Fatalf("apply screen:\n%s", s)
 	}
 	m.Update(key("esc"))
-	m.goTo(t, "qwen38-27b")
-	m.Update(key("h"))
-	if r.Helper {
-		t.Fatal("h on the helper removes the mark")
+	// back to the default: this model itself (nothing written)
+	m.goTo(t, "unsloth-qwen38-27b")
+	m.col = colHelper
+	m.Update(key("enter"))
+	m.Update(key("enter"))
+	m.Update(key("enter"))
+	if r.Helpers != nil {
+		t.Fatalf("this model itself is the default: %+v", r.Helpers)
 	}
-	m.goTo(t, "kokoro-v1")
+	m.goTo(t, "lemonade-kokoro-v1")
+	m.col = colHelper
+	m.Update(key("enter"))
+	if m.md == mdAct || !strings.Contains(m.msg, "only chat models") {
+		t.Fatalf("speech model: md %v %q", m.md, m.msg)
+	}
 	m.Update(key("h"))
-	if m.row("kokoro-v1").Helper || !strings.Contains(m.msg, "cannot be the helper") {
-		t.Fatalf("speech model as helper: %q", m.msg)
+	if m.md != mdKeys {
+		t.Fatal("h opens the keys page")
 	}
 }
 
@@ -67,11 +91,11 @@ func noResults(m *menu) {
 // The template ships with eval results, so a new install comes ranked.
 func TestTemplateRanked(t *testing.T) {
 	m := testMenu(t, false)
-	if r := m.row("qwen4-35b-q8"); r.Rank != "1" || r.Eval == nil || len(r.Eval.PlanBonus) == 0 {
-		t.Fatalf("qwen4-35b-q8: rank %q eval %+v", r.Rank, r.Eval)
+	if r := m.row("unsloth-qwen4-35b-a3b-ud-q8_k_xl"); r.Rank != "1" || r.Eval == nil || len(r.Eval.PlanBonus) == 0 {
+		t.Fatalf("unsloth-qwen4-35b-a3b-ud-q8_k_xl: rank %q eval %+v", r.Rank, r.Eval)
 	}
-	if r := m.row("qwen4-35b"); r.Rank != "2" || r.Bench == nil {
-		t.Fatalf("qwen4-35b: rank %q bench %+v", r.Rank, r.Bench)
+	if r := m.row("unsloth-qwen4-35b"); r.Rank != "2" || r.Bench == nil {
+		t.Fatalf("unsloth-qwen4-35b: rank %q bench %+v", r.Rank, r.Bench)
 	}
 }
 
@@ -79,24 +103,24 @@ func TestTemplateRanked(t *testing.T) {
 func TestMenuEvalScreen(t *testing.T) {
 	m := testMenu(t, true)
 	noResults(m)
-	sys.StateSet("model_disk:qwen38-27b", "system")
-	sys.StateSet("model_disk:gpt-oss-20b", "system")
+	sys.StateSet("model_disk:unsloth-qwen38-27b", "system")
+	sys.StateSet("model_disk:unsloth-gpt-oss-20b", "system")
 	for i := range m.rows {
-		if m.rows[i].ID == "gpt-oss-20b" {
+		if m.rows[i].ID == "unsloth-gpt-oss-20b" {
 			m.rows[i].Eval = &config.EvalResult{Date: "2026-12-07", Score: 40, Minutes: 60}
 			m.rows[i].SpeedTPS = 60
 		}
-		if m.rows[i].ID == "qwen38-27b" {
+		if m.rows[i].ID == "unsloth-qwen38-27b" {
 			m.rows[i].SpeedTPS = 12
 		}
 	}
 	config.RankByEval(m.rows)
 	m.Update(key("e"))
-	if m.md != mdEval || len(m.evalIDs) != 2 || m.evalIDs[0] != "qwen38-27b" || !m.evalSel["qwen38-27b"] || m.evalSel["gpt-oss-20b"] {
+	if m.md != mdEval || len(m.evalIDs) != 2 || m.evalIDs[0] != "unsloth-qwen38-27b" || !m.evalSel["unsloth-qwen38-27b"] || m.evalSel["unsloth-gpt-oss-20b"] {
 		t.Fatalf("eval screen: md %v ids %v sel %v msg %q", m.md, m.evalIDs, m.evalSel, m.msg)
 	}
 	s := screen(m)
-	for _, want := range []string{"qwen38-27b", "~5 h 00 min", "not ranked", "rank 1, score 40.0 (2026-12-07)", "1 model(s), about 5 h 00 min"} {
+	for _, want := range []string{"unsloth-qwen38-27b", "~5 h 00 min", "not ranked", "rank 1, score 40.0 (2026-12-07)", "1 model(s), about 5 h 00 min"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("missing %q:\n%s", want, s)
 		}
@@ -128,19 +152,11 @@ func TestEvalMinutes(t *testing.T) {
 	}
 }
 
-// No recorded helper: nothing to pin.
-func TestPinHelperNone(t *testing.T) {
-	menuEnv(t, false)
-	if err := PinHelper(nil); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The help pane of the RANK column shows each test's result, points and minutes.
 func TestRankHelpDetail(t *testing.T) {
 	m := testMenu(t, true)
 	noResults(m)
-	r := m.goTo(t, "qwen38-27b")
+	r := m.goTo(t, "unsloth-qwen38-27b")
 	PlanBonusText["P41"] = "T53 is NOT STARTED, but L107 and L119 say the template documents every key."
 	r.Eval = &config.EvalResult{Date: "2026-12-07", Score: 94.1, LedgerFound: 20, PlanFound: 31, PlanWrong: 1, PlanBonus: []string{"P41"}, CodingFirst: 145,
 		CodingFinal: 145, CodingTotal: 145, Minutes: 30, LedgerMin: 12, PlanMin: 11, CodingMin: 7}
@@ -161,20 +177,20 @@ func TestRankHelpDetail(t *testing.T) {
 func TestMenuPerplexityScreen(t *testing.T) {
 	m := testMenu(t, true)
 	noResults(m)
-	sys.StateSet("model_disk:qwen38-27b", "system")
-	sys.StateSet("model_disk:gpt-oss-20b", "system")
+	sys.StateSet("model_disk:unsloth-qwen38-27b", "system")
+	sys.StateSet("model_disk:unsloth-gpt-oss-20b", "system")
 	for i := range m.rows {
-		if m.rows[i].ID == "gpt-oss-20b" {
+		if m.rows[i].ID == "unsloth-gpt-oss-20b" {
 			m.rows[i].Perplexity = &config.PerplexityResult{Date: "2026-12-07", HellaSwag: 58.2, WinoGrande: 68.8, Minutes: 4}
 		}
 	}
 	m.Update(key("p"))
-	if m.md != mdEval || m.job != jobPPL || !m.evalSel["qwen38-27b"] || m.evalSel["gpt-oss-20b"] {
+	if m.md != mdEval || m.job != jobPPL || !m.evalSel["unsloth-qwen38-27b"] || m.evalSel["unsloth-gpt-oss-20b"] {
 		t.Fatalf("perplexity screen: md %v job %v sel %v msg %q", m.md, m.job, m.evalSel, m.msg)
 	}
 	title, text := m.help()
 	s := ansi.Strip(text)
-	for _, want := range []string{"llama-perplexity", "NOT in the score", "1. gpt-oss-20b", "HellaSwag  58.2"} {
+	for _, want := range []string{"llama-perplexity", "NOT in the score", "1. unsloth-gpt-oss-20b", "HellaSwag  58.2"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("%s missing %q:\n%s", title, want, s)
 		}
@@ -195,13 +211,13 @@ func TestMenuPerplexityFailed(t *testing.T) {
 	note := "hellaswag: src/models/qwen4exp.cpp:1455: GGML_ASSERT(...) failed\nwinogrande: exit status 1"
 	for i := range m.rows {
 		switch m.rows[i].ID {
-		case "qwen4-35b":
+		case "unsloth-qwen4-35b":
 			m.rows[i].Perplexity = &config.PerplexityResult{Date: "2026-12-12", Minutes: 1, Notes: note}
-		case "gpt-oss-20b":
+		case "unsloth-gpt-oss-20b":
 			m.rows[i].Perplexity = &config.PerplexityResult{Date: "2026-12-07", HellaSwag: 58.2, WinoGrande: 68.8, Minutes: 4}
 		}
 	}
-	r := m.row("qwen4-35b")
+	r := m.row("unsloth-qwen4-35b")
 	if got := pplText(r); got != "failed" {
 		t.Fatalf("PPL cell %q", got)
 	}
@@ -211,7 +227,7 @@ func TestMenuPerplexityFailed(t *testing.T) {
 			t.Fatalf("PPL help missing %q:\n%s", want, s)
 		}
 	}
-	if place, of := pplPlace(m.rows, "qwen4-35b"); place != 0 || of != 1 {
+	if place, of := pplPlace(m.rows, "unsloth-qwen4-35b"); place != 0 || of != 1 {
 		t.Fatalf("failed run placed %d of %d", place, of)
 	}
 }
@@ -219,11 +235,11 @@ func TestMenuPerplexityFailed(t *testing.T) {
 // Space on INST cycles [ ] -> [x] install -> [D] default -> [ ] remove; the old default loses its mark; apply shows it.
 func TestMenuInstCycle(t *testing.T) {
 	m := testMenu(t, true)
-	old := m.goTo(t, "flashnext-q4kxl")
+	old := m.goTo(t, "unsloth-flashnext-q4kxl")
 	if !old.Default {
-		t.Fatal("the template's default is flashnext-q4kxl")
+		t.Fatal("the template's default is unsloth-flashnext-q4kxl")
 	}
-	r := m.goTo(t, "qwen4-35b-q8")
+	r := m.goTo(t, "unsloth-qwen4-35b-a3b-ud-q8_k_xl")
 	m.Update(key(" "))
 	if !r.Install || r.Default {
 		t.Fatalf("first press installs: install %v default %v", r.Install, r.Default)
@@ -236,16 +252,16 @@ func TestMenuInstCycle(t *testing.T) {
 		t.Fatalf("[D] missing:\n%s", s)
 	}
 	m.Update(key("a"))
-	if s := screen(m); !strings.Contains(s, "Default model: flashnext-q4kxl → qwen4-35b-q8") {
+	if s := screen(m); !strings.Contains(s, "Default model: unsloth-flashnext-q4kxl → unsloth-qwen4-35b-a3b-ud-q8_k_xl") {
 		t.Fatalf("apply screen:\n%s", s)
 	}
 	m.Update(key("esc"))
-	m.goTo(t, "qwen4-35b-q8")
+	m.goTo(t, "unsloth-qwen4-35b-a3b-ud-q8_k_xl")
 	m.Update(key(" "))
 	if r.Install || r.Default {
 		t.Fatalf("third press removes it: install %v default %v", r.Install, r.Default)
 	}
-	k := m.goTo(t, "kokoro-v1") // not a chat model: [ ] -> [x] -> [ ]
+	k := m.goTo(t, "lemonade-kokoro-v1") // not a chat model: [ ] -> [x] -> [ ]
 	was := k.Install
 	m.Update(key(" "))
 	m.Update(key(" "))
@@ -254,28 +270,28 @@ func TestMenuInstCycle(t *testing.T) {
 	}
 }
 
-// The footer shows the keys of the screen in use, 7 per row; F1 explains them; ? scrolls the help panel.
+// The footer shows the keys of the screen in use, 7 per row; h explains them; ? scrolls the help panel.
 func TestMenuKeysAndHelpScroll(t *testing.T) {
 	m := testMenu(t, false)
-	m.goTo(t, "qwen38-27b")
+	m.goTo(t, "unsloth-qwen38-27b")
 	s := screen(m)
-	if !strings.Contains(s, "F1 keys") || !strings.Contains(s, "? scroll help") || strings.Contains(s, "m default") {
+	if !strings.Contains(s, "h keys") || !strings.Contains(s, "? scroll help") || strings.Contains(s, "m default") {
 		t.Fatalf("footer:\n%s", s)
 	}
-	sys.StateSet("model_disk:qwen38-27b", "system")
+	sys.StateSet("model_disk:unsloth-qwen38-27b", "system")
 	m.Update(key("e"))
 	lines := strings.Split(screen(m), "\n")
 	if f := strings.Join(lines[len(lines)-4:], "\n"); m.md != mdEval || strings.Contains(f, "d disk") || !strings.Contains(f, "space tick") {
 		t.Fatalf("eval screen footer (md %v):\n%s", m.md, f)
 	}
 	m.Update(key("esc"))
-	m.Update(tea.KeyMsg{Type: tea.KeyF1})
+	m.Update(key("h"))
 	if m.md != mdKeys || !strings.Contains(screen(m), "[ ] → [x] install → [D]") {
-		t.Fatalf("F1 page:\n%s", screen(m))
+		t.Fatalf("keys page:\n%s", screen(m))
 	}
 	m.Update(key("esc"))
 	if m.md != mdNone {
-		t.Fatal("Esc leaves the F1 page")
+		t.Fatal("Esc leaves the keys page")
 	}
 	m.Update(tea.WindowSizeMsg{Width: 150, Height: 24}) // the help does not fit
 	m.col = colRank
@@ -308,7 +324,7 @@ func TestSetDefaultState(t *testing.T) {
 	e := menuEnv(t, false)
 	list := []config.Model{{ID: "a", Type: "chat", LemonadeName: "A", Default: true}, {ID: "h", Type: "chat", Helper: true}}
 	sys.SetMode(true, true) // dry run: nothing is written
-	setHelperPin(e, list, 2)
+	setDefaultModel(e, list)
 	sys.SetMode(false, true)
 	if d, ok := defaultOf(list); !ok || lemonadeID(d) != "user.A" {
 		t.Fatalf("default %v %v", d, ok)

@@ -1,6 +1,6 @@
 package models
 
-// The keys of the models menu: the footer shows the keys of the screen in use (7 per row), F1 opens a page that
+// The keys of the models menu: the footer shows the keys of the screen in use (7 per row), h opens a page that
 // explains every key of that screen, and ? moves into the help panel to scroll it.
 
 import (
@@ -10,12 +10,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// keyHint is one key of a screen: what is pressed, a short label (footer) and what it does (F1 page).
+// keyHint is one key of a screen: what is pressed, a short label (footer) and what it does (h page).
 type keyHint struct{ key, label, what string }
 
 // navHints are on every screen.
 var navHints = []keyHint{
-	{"F1", "keys", "this page: every key of the screen you are on"},
+	{"h", "keys", "this page: every key of the screen you are on"},
 	{"?", "scroll help", "moves into the help panel on the right: ↑↓ scroll it, < > page through it, Esc goes back"},
 }
 
@@ -66,7 +66,6 @@ func (m *menu) screenKeys() (string, []keyHint) {
 		{"space/Enter", "change", "change the field under the cursor. On INST: [ ] → [x] install → [D] install and make it the default model → [ ] remove"},
 		{"d", "disk", "move the model to the other disk"},
 		{"c", "context", "choose the context size"},
-		{"h", "helper", "make the chat model the helper: a small model that runs next to the main one (titles, summaries, subagent work, image requests for models without vision)"},
 		{"e", "eval", "the eval screen (ranking) for several models"},
 		{"p", "perplexity", "the perplexity screen for several models"},
 		{"b", "bench", "the benchmark screen (ROCm against Vulkan) for several models"},
@@ -102,13 +101,13 @@ func (m *menu) footerKeys() []string {
 	return rows
 }
 
-// openKeys opens the F1 page of the screen in use.
+// openKeys opens the h page of the screen in use.
 func (m *menu) openKeys() {
 	m.keysMd, m.keysTop = m.md, 0
 	m.md = mdKeys
 }
 
-// keysLines is the F1 page: how to move around, then every key of the screen.
+// keysLines is the h page: how to move around, then every key of the screen.
 func (m *menu) keysLines(w int) []string {
 	md := m.md
 	m.md = m.keysMd
@@ -131,7 +130,7 @@ func (m *menu) keysLines(w int) []string {
 	return append(out, "", stDim.Render("  Esc back"))
 }
 
-// keyGlobal handles F1 and ? and the keys of the help panel; true = the key was used.
+// keyGlobal handles h and ? and the keys of the help panel; true = the key was used.
 func (m *menu) keyGlobal(k tea.KeyMsg) bool {
 	if m.md == mdInput || m.md == mdSearch {
 		return false
@@ -153,11 +152,11 @@ func (m *menu) keyGlobal(k tea.KeyMsg) bool {
 		return true
 	}
 	switch {
-	case s == "f1" && m.md != mdKeys:
+	case s == "h" && m.md != mdKeys:
 		m.openKeys()
 		return true
 	case m.md == mdKeys:
-		if s == "esc" || s == "q" || s == "f1" {
+		if s == "esc" || s == "q" || s == "h" {
 			m.md = m.keysMd
 		}
 		return true

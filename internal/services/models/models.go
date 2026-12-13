@@ -22,8 +22,17 @@ func lemonadeState(m config.Model, list []lemonade.Model) (known, downloaded boo
 	return false, false
 }
 
-// effective options (dock overrides applied).
+// effective options (dock overrides applied); a helper that runs on the external GPU next to a main model gets it.
 func modelOpts(e *env.Env, m config.Model) config.ModelOptions {
+	o := baseOpts(e, m)
+	if onEGPU(e, m) {
+		o = helperDevice(e, o)
+	}
+	return o
+}
+
+// baseOpts are modelOpts without the helper's external GPU (the helper choice itself is made from these).
+func baseOpts(e *env.Env, m config.Model) config.ModelOptions {
 	o := m.Options
 	if e.HW.HaveDGPU && m.DGPU != nil && !kvKnown(m) { // with kv_gib_per_100k the GPU set follows the context
 		if m.DGPU.Ctx > 0 {
@@ -68,9 +77,6 @@ func modelOpts(e *env.Env, m config.Model) config.ModelOptions {
 	}
 	if kvKnown(m) && e.HW.HaveDGPU {
 		o, _ = pickSet(e, m, o)
-	}
-	if m.Helper {
-		o = helperDevice(e, o)
 	}
 	return o
 }
@@ -163,7 +169,7 @@ func Select(e *env.Env) {
 		fmt.Printf("  %-22s %-6s %7d  %s\n", m.ID, recordedDisk(m.ID), m.SizeGB, "remove (install: false)")
 	}
 	if l := selectedModels(e); len(l) > 0 {
-		fmt.Printf("  Helper: %s.\n", helperLine(e, l))
+		fmt.Printf("  Helpers: %s.\n", helperLine(e, l))
 	}
 }
 
@@ -259,26 +265,30 @@ func modelsWriteOptions(e *env.Env) {
 		}
 		writeLlamaOptions(e, m)
 	}
-	n, why := pairing(e, selectedModels(e))
+	n, why := loadedAtOnce(e, e.O.Catalog)
 	sys.Info("chat models loaded at once: %d (%s)", n, why)
 	setMaxLoaded(e, n)
-	setHelperPin(e, selectedModels(e), n)
+	setDefaultModel(e, selectedModels(e))
+	writeHelperUnit(e)
 	_ = sys.Run("systemctl", "restart", "lemond")
 	if !lemonade.WaitReady(e) {
 		sys.Warn("Lemonade slow to restart")
 	}
-	if !e.O.DryRun && startLoads() {
-		if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
-			sys.Warn("the helper / default model could not be loaded (journalctl -u %s)", HelperUnit)
-		} else {
-			if h := sys.StateGet("helper_pin"); h != "" {
-				sys.OK("helper %s loaded and pinned in Lemonade", h)
-			}
-			if d := sys.StateGet("default_model"); d != "" {
-				sys.OK("default model %s loaded in Lemonade", d)
-			}
-		}
+	registerHelperRouter(e, e.O.Catalog)
+	restartHelperWatch(e)
+}
+
+// restartHelperWatch starts llm-helper.service again: it loads the default model and serves the helpers of the
+// loaded model.
+func restartHelperWatch(e *env.Env) {
+	if e.O.DryRun {
+		return
 	}
+	if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
+		sys.Warn("%s did not start (journalctl -u %s)", HelperUnit, HelperUnit)
+		return
+	}
+	sys.OK("%s started: it loads the default model and points %s at the main helper of the loaded model", HelperUnit, HelperRouter)
 }
 
 // writeLlamaOptions writes a llama.cpp model's Lemonade load options (context, arguments with the sampling in use,
@@ -304,11 +314,7 @@ func RewriteOptions(e *env.Env, list []config.Model) {
 	if !lemonade.WaitReady(e) {
 		sys.Warn("Lemonade slow to restart")
 	}
-	if !e.O.DryRun && startLoads() {
-		if err := sys.Run("systemctl", "restart", HelperUnit); err != nil {
-			sys.Warn("the helper / default model could not be loaded (journalctl -u %s)", HelperUnit)
-		}
-	}
+	restartHelperWatch(e)
 }
 
 // BenchDevices are the GPUs llm-provision bench uses for a model, in llama-bench's -dev form ("" = that backend is

@@ -162,7 +162,7 @@ func TestAbliteratedNoImatrix(t *testing.T) {
 	config.LoadCatalog(e.O)
 	var m config.Model
 	for _, c := range e.O.Catalog {
-		if c.ID == "abl-flashnext-q4kxl" {
+		if c.ID == "huihui-ai-abl-flashnext-q4kxl" {
 			m = c
 		}
 	}

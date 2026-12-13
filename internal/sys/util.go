@@ -681,3 +681,42 @@ func OSRelease() map[string]string {
 	}
 	return m
 }
+
+// StateRenameModels moves the per-model records (keys "<prefix>:<id>") of renamed models to their new id and drops
+// the records of dropped models (their files stay on disk). A record that exists under the new id already is kept.
+func StateRenameModels(prefixes []string, ren map[string]string, drop map[string]bool) {
+	d := readState()
+	changed := false
+	for k, v := range d.Values {
+		p, id, ok := strings.Cut(k, ":")
+		if !ok || !ContainsStr(prefixes, p) {
+			continue
+		}
+		if drop[id] {
+			delete(d.Values, k)
+			changed = true
+			continue
+		}
+		if n, ok := ren[id]; ok && n != id {
+			if _, has := d.Values[p+":"+n]; !has {
+				d.Values[p+":"+n] = v
+			}
+			delete(d.Values, k)
+			changed = true
+		}
+	}
+	if changed {
+		writeState(d)
+	}
+}
+
+// StateValues returns the saved values whose key starts with prefix, keyed by the rest of the key.
+func StateValues(prefix string) map[string]string {
+	out := map[string]string{}
+	for k, v := range readState().Values {
+		if r, ok := strings.CutPrefix(k, prefix); ok {
+			out[r] = v
+		}
+	}
+	return out
+}

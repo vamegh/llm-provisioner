@@ -91,7 +91,7 @@ func screen(m *menu) string { return ansi.Strip(m.View()) }
 
 func TestMenuToggleDiskContextApply(t *testing.T) {
 	m := testMenu(t, true)
-	r := m.goTo(t, "flashnext-iq4xs")
+	r := m.goTo(t, "unsloth-flashnext-iq4xs")
 	before := m.left()["system"]
 	m.Update(key(" "))
 	if !r.Install || m.left()["system"] != before-r.SizeGB {
@@ -112,13 +112,13 @@ func TestMenuToggleDiskContextApply(t *testing.T) {
 		t.Fatalf("context %d md %d (%s)", r.ContextSize, m.md, m.msg)
 	}
 	v := screen(m)
-	for _, want := range []string{"flashnext-iq4xs", "System disk", "Second disk", "Reserve", "[ Apply ]", "Pending:", "+4 download 339 GB"} {
+	for _, want := range []string{"unsloth-flashnext-iq4xs", "System disk", "Second disk", "Reserve", "[ Apply ]", "Pending:", "+4 download 339 GB"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("screen misses %q:\n%s", want, v)
 		}
 	}
 	m.Update(key("a"))
-	if s := screen(m); !strings.Contains(s, "Download") || !strings.Contains(s, "flashnext-iq4xs (94 GB) on the data disk") {
+	if s := screen(m); !strings.Contains(s, "Download") || !strings.Contains(s, "unsloth-flashnext-iq4xs (94 GB) on the data disk") {
 		t.Fatalf("summary:\n%s", s)
 	}
 	m.Update(key("y"))
@@ -130,7 +130,7 @@ func TestMenuToggleDiskContextApply(t *testing.T) {
 func TestMenuRefusesWhenFull(t *testing.T) {
 	m := testMenu(t, false)
 	m.raw["system"] = 10
-	r := m.goTo(t, "flashnext-iq4xs")
+	r := m.goTo(t, "unsloth-flashnext-iq4xs")
 	m.Update(key(" "))
 	if r.Install || !strings.Contains(m.msg, "not enough space") {
 		t.Fatalf("install %v msg %q", r.Install, m.msg)
@@ -148,7 +148,7 @@ func TestMenuRefusesWhenFull(t *testing.T) {
 // A model the apply step would skip cannot be selected.
 func TestMenuRefusesWhatApplyWouldSkip(t *testing.T) {
 	m := testMenu(t, false)
-	r := m.goTo(t, "flashnext-iq4xs")
+	r := m.goTo(t, "unsloth-flashnext-iq4xs")
 	r.RAMGiB = m.e.HW.GTT + 100
 	m.Update(key(" "))
 	if r.Install || !strings.Contains(m.msg, "GPU memory") {
@@ -169,7 +169,7 @@ func TestMenuRefusesWhatApplyWouldSkip(t *testing.T) {
 // The cursor moves between fields; the help panel follows the focused field.
 func TestMenuFieldsAndHelp(t *testing.T) {
 	m := testMenu(t, false)
-	m.goTo(t, "glm53-flash")
+	m.goTo(t, "unsloth-glm53-flash")
 	want := map[colID]string{colInst: "Install:", colModel: "Family:", colDisk: "Disk:", colSize: "Size:", colRAM: "KV cache",
 		colSpeed: "llama-bench", colCtx: "iGPU maximum", colSamp: "SAMPLING", colRank: "llm-provision eval", colPPL: "llama-perplexity"}
 	for c := colInst; c < nCols; c++ {
@@ -223,7 +223,7 @@ func TestMenuFoldSearchFilter(t *testing.T) {
 	}
 	// at start only the families with a chosen model are open (Qwen)
 	for _, id := range ids() {
-		if !strings.HasPrefix(id, "flashnext") && !strings.HasPrefix(id, "qwen") && !strings.HasPrefix(id, "abl-") {
+		if !strings.HasPrefix(id, "unsloth-flashnext") && !strings.HasPrefix(id, "unsloth-qwen") && !strings.HasPrefix(id, "huihui-ai-abl-") && !strings.HasPrefix(id, "lemonade-qwen") {
 			t.Fatalf("model %s of a folded family is shown", id)
 		}
 	}
@@ -355,7 +355,7 @@ func TestMenuGroupOrder(t *testing.T) {
 	}
 	// choose two DeepSeek models and a GLM: the order changes only when the menu is weighed again
 	for i := range m.rows {
-		if strings.HasPrefix(m.rows[i].ID, "dsv4") || m.rows[i].ID == "dsv41-coder" {
+		if strings.HasPrefix(m.rows[i].ID, "unsloth-dsv4") || m.rows[i].ID == "ista-daslab-dsv41-coder" {
 			m.rows[i].Install = true
 		}
 	}
@@ -411,5 +411,15 @@ func TestMenuFormatGroups(t *testing.T) {
 		if it.kind == itModel && it.fam == "Qwen" && it.format == "vllm" {
 			t.Fatal("the vLLM group did not fold")
 		}
+	}
+}
+
+// abliterated builds are marked by their name, also when the id carries the publisher (huihui-ai-abl-...)
+func TestIsAblWithPublisher(t *testing.T) {
+	if !isAbl(config.Model{ID: "huihui-ai-abl-x", LemonadeName: "X"}) || !isAbl(config.Model{ID: "abl-x", LemonadeName: "X"}) {
+		t.Fatal("abl- id not marked")
+	}
+	if isAbl(config.Model{ID: "unsloth-table-x", LemonadeName: "X"}) {
+		t.Fatal("a name with abl inside a word is not abliterated")
 	}
 }
