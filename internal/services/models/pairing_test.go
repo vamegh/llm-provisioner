@@ -22,63 +22,104 @@ func catalogModel(t *testing.T, id string) config.Model {
 
 // The template catalog has the helper (vision, thinking off) and the two speech models (pulled by Lemonade).
 func TestTemplateHelperAndSpeech(t *testing.T) {
-	h := catalogModel(t, "qwen35-4b-helper")
+	h := catalogModel(t, "unsloth-qwen35-4b-helper")
 	if !h.Helper || !h.Has("vision") || !strings.Contains(h.Options.Args, "--reasoning off") || !strings.Contains(h.Options.Args, "--spec-type draft-mtp") || h.Sampling.Args() != "--temp 0.7 --top-p 0.8 --top-k 20 --min-p 0 --repeat-penalty 1 --presence-penalty 1.5" {
 		t.Fatalf("helper: %+v", h)
 	}
-	for id, typ := range map[string]string{"kokoro-v1": "tts", "whisper-large-v3-turbo": "stt"} {
+	for id, typ := range map[string]string{"lemonade-kokoro-v1": "tts", "lemonade-whisper-large-v3-turbo": "stt"} {
 		m := catalogModel(t, id)
 		if m.Type != typ || !pulled(m) || !m.Has(typ) || lemonadeID(m) != m.Pull {
 			t.Errorf("%s: %+v", id, m)
 		}
 	}
-	if m := catalogModel(t, "flashnext-q4kxl"); !m.Has("vision") || m.Helper {
+	if m := catalogModel(t, "unsloth-flashnext-q4kxl"); !m.Has("vision") || m.Helper {
 		t.Errorf("Flash-Next has vision through its mmproj: %+v", m.Abilities)
 	}
-	if m := catalogModel(t, "gpt-oss-20b"); m.Has("vision") {
-		t.Error("gpt-oss-20b has no vision")
+	if m := catalogModel(t, "unsloth-gpt-oss-20b"); m.Has("vision") {
+		t.Error("unsloth-gpt-oss-20b has no vision")
 	}
 }
 
-// Two chat models at once only when the helper fits next to the biggest main model (or the dock holds it).
-func TestPairing(t *testing.T) {
+// The helpers of a chat model: the model itself by default; only helpers that fit next to it are offered, best place
+// first (the recommended helper first); a helper of the main role on the external GPU gets that GPU.
+func TestHelperChoice(t *testing.T) {
 	e := menuEnv(t, false)
 	e.HW.GTT = 120
-	h := catalogModel(t, "qwen35-4b-helper")
-	small := config.Model{ID: "small", Type: "chat", Source: "o/r:Q", RAMGiB: 40, Options: config.ModelOptions{Ctx: 32768}}
-	big := config.Model{ID: "big", Type: "chat", Source: "o/r:Q", RAMGiB: 115, Options: config.ModelOptions{Ctx: 32768}}
-	if n, _ := pairing(e, []config.Model{small}); n != 1 {
-		t.Errorf("no helper: %d", n)
+	h := catalogModel(t, "unsloth-qwen35-4b-helper")
+	h.Install = true
+	small := config.Model{ID: "small", Type: "chat", Source: "o/r:Q", RAMGiB: 40, Install: true, Options: config.ModelOptions{Ctx: 32768}}
+	big := config.Model{ID: "big", Type: "chat", Source: "o/r:Q", RAMGiB: 113, Install: true, Options: config.ModelOptions{Ctx: 32768}}
+	big2 := config.Model{ID: "big2", Type: "chat", Source: "o/r:Q", RAMGiB: 113, Install: true, Options: config.ModelOptions{Ctx: 32768}}
+	rows := []config.Model{small, big, big2, h}
+	p := resolveHelpers(e, rows, small)
+	if !p[0].Self || p[0].Chosen {
+		t.Fatalf("default main helper is the model itself: %+v", p[0])
 	}
-	if n, why := pairing(e, []config.Model{small, h}); n != 2 || !strings.Contains(why, "next to") {
-		t.Errorf("40 + 8 GiB: %d %s", n, why)
+	if p[1].Model.ID != h.ID || p[1].Place != placeIGPU {
+		t.Fatalf("default vision helper of a model without vision: the smallest vision model that fits: %+v", p[1])
 	}
-	if n, why := pairing(e, []config.Model{big, h}); n != 1 || !strings.Contains(why, "swaps") {
-		t.Errorf("115 + 8 GiB: %d %s", n, why)
+	c := helperCandidates(e, rows, big, roleMain)
+	if !c[0].Self {
+		t.Fatalf("this model itself is the top choice: %+v", c[0])
 	}
+	for _, x := range c {
+		if x.Model.ID == "big2" || x.Model.ID == "small" {
+			t.Errorf("%s does not fit next to a 113 GiB model: %+v", x.Model.ID, x)
+		}
+	}
+	c = helperCandidates(e, rows, small, roleMain)
+	if len(c) < 2 || c[1].Model.ID != h.ID {
+		t.Fatalf("the recommended helper comes right after the model itself: %+v", c)
+	}
+	if n, _ := loadedAtOnce(e, rows); n != 2 {
+		t.Errorf("default helpers: the vision helper of small next to it: %d", n)
+	}
+	small.Helpers = &config.HelperSet{Main: h.ID}
+	rows[0] = small
+	p = resolveHelpers(e, rows, small)
+	if p[0].Model.ID != h.ID || !p[0].Fits || p[1].Model.ID != h.ID || !strings.Contains(p[1].Why, "main helper has vision") {
+		t.Fatalf("chosen main helper, vision from it: %+v / %+v", p[0], p[1])
+	}
+	if n, _ := loadedAtOnce(e, rows); n != 2 {
+		t.Errorf("main model + one helper: %d", n)
+	}
+	// with the dock: the helper runs on the external GPU, first in the list
 	e.HW.HaveDGPU, e.HW.DGPUs = true, []hw.GPU{{VRAMGiB: 16}}
-	if n, why := pairing(e, []config.Model{big, h}); n != 2 || !strings.Contains(why, "external GPU") {
-		t.Errorf("dock: %d %s", n, why)
+	c = helperCandidates(e, rows, big, roleMain)
+	if len(c) < 2 || c[1].Model.ID != h.ID || c[1].Place != placeEGPU {
+		t.Fatalf("dock: %+v", c)
 	}
-	split := config.Model{ID: "split", Type: "chat", Source: "o/r:Q", RAMGiB: 128, KVGiBPer100k: 1, NativeCtx: 131072, Options: config.ModelOptions{Ctx: 32768}}
-	if n, why := pairing(e, []config.Model{split, h}); n != 1 || !strings.Contains(why, "both GPUs") {
-		t.Errorf("a model split over both GPUs leaves no room for the helper: %d %s", n, why)
-	}
+	e.O.Catalog = rows
 	if o := modelOpts(e, h); o.Device != "Vulkan1" || o.Backend != "vulkan" {
 		t.Errorf("helper on the dock: %+v", o)
 	}
-	e.O.GPUFirst = "egpu"
-	if o := modelOpts(e, h); o.Device != "Vulkan0" {
-		t.Errorf("helper on the dock when it is device 0: %+v", o)
+	if o := modelOpts(e, big); o.Device == "Vulkan1" {
+		t.Errorf("a main model is not moved to the dock: %+v", o)
+	}
+	// a model split over both GPUs leaves the external GPU busy
+	split := config.Model{ID: "split", Type: "chat", Source: "o/r:Q", RAMGiB: 125, KVGiBPer100k: 1, NativeCtx: 131072, Install: true, Options: config.ModelOptions{Ctx: 32768}}
+	for _, x := range helperCandidates(e, append(rows, split), split, roleMain) {
+		if x.Place == placeEGPU {
+			t.Errorf("split model: no helper on the external GPU: %+v", x)
+		}
+	}
+	// built in: vision of a model with vision
+	vis := catalogModel(t, "unsloth-flashnext-q4kxl")
+	vis.Install = true
+	if p := resolveHelpers(e, append(rows, vis), vis); !p[1].BuiltIn {
+		t.Errorf("Flash-Next has vision built in: %+v", p[1])
 	}
 }
 
-// A main model without vision gets a router that sends images to the helper; a model with vision gets none.
+// A chat model without vision gets a router that sends images to its vision helper; one with vision gets none.
 func TestRouters(t *testing.T) {
-	h := catalogModel(t, "qwen35-4b-helper")
-	noVis := catalogModel(t, "gpt-oss-20b")
-	vis := catalogModel(t, "flashnext-q4kxl")
-	r := routers([]config.Model{noVis, vis, h})
+	e := menuEnv(t, false)
+	e.HW.GTT = 120
+	h := catalogModel(t, "unsloth-qwen35-4b-helper")
+	noVis := catalogModel(t, "unsloth-gpt-oss-20b")
+	vis := catalogModel(t, "unsloth-flashnext-q4kxl")
+	h.Install, noVis.Install, vis.Install = true, true, true
+	r := routers(e, []config.Model{noVis, vis, h})
 	if len(r) != 1 {
 		t.Fatalf("want one router, got %d", len(r))
 	}
@@ -92,11 +133,44 @@ func TestRouters(t *testing.T) {
 	if rule["match"].(map[string]any)["has_images"] != true || rule["route_to"] != c[1] {
 		t.Fatalf("rule: %+v", rule)
 	}
-	if len(routers([]config.Model{noVis})) != 0 {
+	if len(routers(e, []config.Model{noVis})) != 0 {
 		t.Error("router without any vision model")
 	}
-	if v, ok := visionModel([]config.Model{noVis, vis}); !ok || v.ID != vis.ID {
-		t.Error("without a helper the smallest vision chat model takes the images")
+	noVis.Helpers = &config.HelperSet{Vision: "none"}
+	if len(routers(e, []config.Model{noVis, vis, h})) != 0 {
+		t.Error("vision: none means no router")
+	}
+}
+
+// user.Helper sends every request to one model; the loaded main model is the unpinned chat model.
+func TestHelperRouterAndLoadedMain(t *testing.T) {
+	p := helperRouterPolicy("user.X")
+	rt := p["routing"].(map[string]any)
+	if p["model_name"] != HelperRouter || rt["default_model"] != "user.X" || len(rt["rules"].([]any)) != 1 {
+		t.Fatalf("policy: %+v", p)
+	}
+	e := menuEnv(t, false)
+	e.HW.GTT = 120
+	cat := []config.Model{{ID: "big", Type: "chat", LemonadeName: "Big", Source: "o/r:Q", RAMGiB: 40, Install: true}, {ID: "h", Type: "chat", LemonadeName: "H", Source: "o/r:Q", RAMGiB: 4, Install: true}}
+	l := []loadedModel{{Name: "H", Pinned: true}, {Name: "lemonade-kokoro-v1"}, {Name: "user.Big"}}
+	if m, ok := loadedMain(e, cat, l); !ok || m.ID != "big" {
+		t.Fatalf("main %v %v", m, ok)
+	}
+	if _, ok := loadedMain(e, cat, l[:2]); ok {
+		t.Fatal("only the pinned helper is loaded: no main model")
+	}
+	// both unpinned: the helper of the other one is not the main model, whatever the order
+	cat[0].Helpers = &config.HelperSet{Main: "h"}
+	for _, l := range [][]loadedModel{{{Name: "user.Big"}, {Name: "H"}}, {{Name: "H"}, {Name: "user.Big"}}} {
+		if m, _ := loadedMain(e, cat, l); m.ID != "big" {
+			t.Fatalf("main with an unpinned helper (%v): %v", l, m.ID)
+		}
+	}
+	// two catalog entries for one Lemonade model: the one with helpers
+	dup := cat[0]
+	dup.ID, dup.Helpers = "big-copy", nil
+	if m, _ := loadedMain(e, []config.Model{dup, cat[0], cat[1]}, []loadedModel{{Name: "user.Big"}}); m.ID != "big" {
+		t.Fatalf("duplicate entry: %v", m.ID)
 	}
 }
 

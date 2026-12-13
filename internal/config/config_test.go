@@ -132,7 +132,7 @@ func TestDefaultCatalog(t *testing.T) {
 			on = append(on, m.ID)
 		}
 	}
-	want := "flashnext-q4kxl,qwen38-27b,abl-flashnext-q4kxl"
+	want := "unsloth-flashnext-q4kxl,unsloth-qwen38-27b,huihui-ai-abl-flashnext-q4kxl"
 	if strings.Join(on, ",") != want {
 		t.Fatalf("install: %v, want %s", on, want)
 	}
@@ -140,7 +140,7 @@ func TestDefaultCatalog(t *testing.T) {
 
 // A change to one model keeps every comment inside model_catalog; only the changed lines are edited.
 func TestMergeKeepsCommentsInCatalog(t *testing.T) {
-	in := strings.Replace(string(templateYAML), "  - id: qwen38-27b\n", "  # my note: keep this one\n  - id: qwen38-27b\n", 1)
+	in := strings.Replace(string(templateYAML), "  - id: unsloth-qwen38-27b\n", "  # my note: keep this one\n  - id: unsloth-qwen38-27b\n", 1)
 	in = strings.Replace(in, "    install: false\n", "    install: false # why not\n", 1)
 	var s Settings
 	if err := decodeStrict([]byte(in), &s); err != nil {
@@ -153,7 +153,7 @@ func TestMergeKeepsCommentsInCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# my note: keep this one\n  - id: qwen38-27b", "install: true # why not", "context_size: 65536", "disk: data"} {
+	for _, want := range []string{"# my note: keep this one\n  - id: unsloth-qwen38-27b", "install: true # why not", "context_size: 65536", "disk: data"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -241,7 +241,7 @@ func TestLoadAddsNewBuiltins(t *testing.T) {
 	for _, m := range o.Catalog {
 		ids = append(ids, m.ID)
 	}
-	if strings.Join(ids, ",") != "mine,qwen35-4b-helper,qwen36-35b-fp8-vllm,qwen36-27b-fp8-vllm,gemma4-e4b-npu,kokoro-v1,whisper-large-v3-turbo" {
+	if strings.Join(ids, ",") != "mine,unsloth-qwen35-4b-helper,lemonade-qwen36-35b-fp8-vllm,lemonade-qwen36-27b-fp8-vllm,lemonade-gemma4-e4b-npu,lemonade-kokoro-v1,lemonade-whisper-large-v3-turbo" {
 		t.Fatalf("catalog: %v", ids)
 	}
 	for _, m := range o.Catalog[1:] {

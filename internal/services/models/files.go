@@ -367,7 +367,7 @@ func register(e *env.Env, m config.Model, p fileplan) error {
 		}
 		return fmt.Errorf("register: %v: %s", err, out)
 	}
-	if old := registeredName(m); old != name(m) { // the helper mark changed the name: remove the old entry
+	if old := registeredName(m); old != name(m) && !nameInUse(m.ID, old) { // the name changed: remove the old entry (unless another model is registered under it)
 		if err := lemonade.CLI("delete", old); err != nil {
 			sys.Warn("[%s] Lemonade did not delete the old entry user.%s (%v)", m.ID, old, err)
 		}
@@ -442,4 +442,14 @@ func mkdirs(e *env.Env, d string) {
 	if !e.O.DryRun {
 		sys.EnsureDirQuiet(d, 0755)
 	}
+}
+
+// nameInUse: another model of the state file is registered in Lemonade under this name.
+func nameInUse(id, n string) bool {
+	for k, v := range sys.StateValues("lemonade_name:") {
+		if k != id && v == n {
+			return true
+		}
+	}
+	return false
 }

@@ -68,6 +68,7 @@ type colID int
 const (
 	colInst colID = iota
 	colModel
+	colHelper
 	colDisk
 	colSize
 	colRAM
@@ -81,9 +82,9 @@ const (
 
 // colSpeed is the BENCH field, colRank the EVAL field.
 var (
-	colNames = [nCols]string{"INST", "MODEL", "DISK", "SIZE", "RAM", "CONTEXT", "SAMP", "BENCH", "EVAL", "PPL"}
-	colWidth = [nCols]int{4, 22, 6, 4, 4, 7, 4, 5, 4, 4}
-	colRight = [nCols]bool{false, false, false, true, true, true, false, true, true, true}
+	colNames = [nCols]string{"INST", "MODEL", "HELPER", "DISK", "SIZE", "RAM", "CONTEXT", "SAMP", "BENCH", "EVAL", "PPL"}
+	colWidth = [nCols]int{4, 34, 6, 6, 4, 4, 7, 4, 5, 4, 4}
+	colRight = [nCols]bool{false, false, false, false, true, true, true, false, true, true, true}
 )
 
 // sideMin is the terminal width from which the help panel sits beside the list.
@@ -129,7 +130,7 @@ const (
 	mdQuit
 	mdEval
 	mdAct  // the menu of a field (BENCH, SAMP, EVAL, PPL)
-	mdKeys // the F1 page: the keys of the screen in use
+	mdKeys // the h page: the keys of the screen in use
 )
 
 var typeOrder = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
@@ -225,17 +226,18 @@ type menu struct {
 	updSel map[int]bool
 	action string // apply | update | "" (quit)
 
-	evalIDs []string        // the eval screen: installed chat models
-	evalSel map[string]bool // ticked for eval
-	evalCur int
-	evalNow string // what a running eval is doing ("" = none)
-	job     string // the test screen's test: eval, perplexity or bench
-	quick   bool   // eval: the quick eval
-	pplTest string // perplexity: both, hellaswag or winogrande
-	acts    []act  // the field menu (mdAct)
-	actCur  int
+	evalIDs    []string        // the eval screen: installed chat models
+	evalSel    map[string]bool // ticked for eval
+	evalCur    int
+	evalNow    string // what a running eval is doing ("" = none)
+	job        string // the test screen's test: eval, perplexity or bench
+	quick      bool   // eval: the quick eval
+	pplTest    string // perplexity: both, hellaswag or winogrande
+	acts       []act  // the field menu (mdAct)
+	actCur     int
+	helperRole string // the HELPER menu: the role whose models are listed ("" = the roles)
 
-	keysMd    modal // the screen the F1 page explains
+	keysMd    modal // the screen the h page explains
 	keysTop   int
 	helpFocus bool // ? moved into the help panel: the keys scroll it
 	helpTop   int  // first line of the help panel shown
@@ -282,7 +284,7 @@ func formatOf(r config.Model) string {
 
 func isAbl(r config.Model) bool {
 	u := strings.ToUpper(r.ID + " " + name(r) + " " + r.Description)
-	return strings.Contains(u, "ABLITERATED") || strings.Contains(u, "UNCENSORED") || strings.HasPrefix(r.ID, "abl-")
+	return strings.Contains(u, "ABLITERATED") || strings.Contains(u, "UNCENSORED") || strings.HasPrefix(r.ID, "abl-") || strings.Contains(r.ID, "-abl-") // abl- after the publisher (huihui-ai-abl-...)
 }
 
 func newMenu(e *env.Env) *menu {
@@ -668,6 +670,9 @@ func (m *menu) rowChange(r config.Model) change {
 	if sampChanged(r, o) {
 		p = append(p, "sampling "+sys.OrStr(r.SamplingInUse().Args(), "none"))
 	}
+	if helpersChanged(r, o) {
+		p = append(p, "helpers")
+	}
 	if len(p) > 0 {
 		return change{"*", stVal, r.ID + ": " + strings.Join(p, ", "), 0}
 	}
@@ -698,7 +703,7 @@ func (m *menu) pending() bool {
 	}
 	for _, r := range m.rows {
 		o := m.orig[r.ID]
-		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || r.Helper != o.Helper || r.Default != o.Default || r.Backend != o.Backend || sampChanged(r, o) {
+		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || helpersChanged(r, o) || r.Default != o.Default || r.Backend != o.Backend || sampChanged(r, o) {
 			return true
 		}
 	}
@@ -1036,10 +1041,11 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.toggleDisk()
 			case colCtx:
 				m.openCtx()
-			case colSpeed, colSamp, colRank, colPPL:
+			case colHelper, colSpeed, colSamp, colRank, colPPL:
+				m.helperRole = ""
 				m.openAct()
 			default:
-				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, DISK, CONTEXT, SAMP, BENCH, EVAL and PPL"
+				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, HELPER, DISK, CONTEXT, SAMP, BENCH, EVAL and PPL"
 			}
 		}
 	case " ", "x":
@@ -1050,8 +1056,6 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d":
 		m.toggleDisk()
-	case "h":
-		m.toggleHelper()
 	case "e":
 		m.openEval()
 	case "p":
@@ -1558,7 +1562,7 @@ func (m *menu) leftTitle() string {
 	case mdAct:
 		t = m.actTitle()
 	case mdKeys:
-		t = "Keys (F1)"
+		t = "Keys (h)"
 	}
 	return stTitle.Render(t)
 }
@@ -1709,6 +1713,14 @@ func (m *menu) itemLine(i, w int) string {
 			t = r.ID
 			if isAbl(r) {
 				t, st = "⚠ "+r.ID, stAbl
+			}
+		case colHelper:
+			t = m.helperCell(r)
+			if t == "✓" {
+				st = stOK
+			}
+			if helpersChanged(r, m.orig[r.ID]) {
+				st = stVal
 			}
 
 		case colDisk:
@@ -1883,7 +1895,7 @@ func (m *menu) applyLines() []string {
 	if was, now := m.defaultChange(); was != now {
 		l = append(l, "  "+stVal.Render(fmt.Sprintf("Default model: %s → %s", sys.OrStr(was, "none"), sys.OrStr(now, "none"))))
 	}
-	if was, now := m.helperChange(); len(l) == 1 && was == now {
+	if len(l) == 1 {
 		l = append(l, "  Nothing changes; the models are checked and their settings written again.")
 	}
 	l = append(l, m.helperLines()...)
@@ -1950,9 +1962,6 @@ func (m *menu) footer() []string {
 	}
 	if m.reserve != m.e.O.ReserveGB {
 		p = append(p, stVal.Render("reserve changed"))
-	}
-	if was, now := m.helperChange(); was != now {
-		p = append(p, stVal.Render("helper changed"))
 	}
 	if was, now := m.defaultChange(); was != now {
 		p = append(p, stVal.Render("default changed"))
@@ -2068,7 +2077,7 @@ func (m *menu) help() (string, string) {
 
 // colHelp is the help of the focused field of a model.
 func (m *menu) colHelp(r config.Model) string {
-	return map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colDisk: m.helpDisk, colSize: m.helpSize,
+	return map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colHelper: m.helpHelper, colDisk: m.helpDisk, colSize: m.helpSize,
 		colRAM: m.helpRAM, colSpeed: m.helpBench, colCtx: m.helpCtx, colSamp: m.helpSamp, colRank: m.helpRank, colPPL: m.helpPPL}[m.col](r)
 }
 
@@ -2100,6 +2109,14 @@ func (m *menu) helpInst(r config.Model) string {
 func (m *menu) helpModel(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n" + r.Description + "\n\n")
+	switch p := config.Publisher(r); p {
+	case "":
+		fmt.Fprintf(&b, "Publisher: %s\n", stDim.Render("unknown (no Hugging Face repo in its entry)"))
+	case "lemonade":
+		fmt.Fprintf(&b, "Publisher: %s\n", stVal.Render("Lemonade's own model registry (Lemonade downloads it)"))
+	default:
+		fmt.Fprintf(&b, "Publisher: %s (huggingface.co/%s)\n", stVal.Render(p), p)
+	}
 	fmt.Fprintf(&b, "Family:   %s\nType:     %s\nLemonade: %s\n", stVal.Render(famOf(r)), stVal.Render(typeLabel[typeOf(r)]), stVal.Render("user."+name(r)))
 	if src := r.Source; src != "" {
 		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render(src))
@@ -2118,21 +2135,13 @@ func (m *menu) helpModel(r config.Model) string {
 		fmt.Fprintf(&b, "Can do:   %s\n", stVal.Render(strings.Join(ab, ", ")))
 	}
 	if r.Helper {
-		b.WriteString(stVal.Render("Helper model: runs next to the main model for titles, summaries and subagent work.") + "\n")
-		if r.Install {
-			n, why := pairing(m.e, m.chosen())
-			st := stDim
-			if n == 1 {
-				st = stWarn
-			}
-			b.WriteString(st.Render(why) + "\n")
-		}
+		b.WriteString(stOK.Render("Recommended helper: tested as one (small, fast, vision, thinking off); the HELPER field of a chat model offers it when it fits next to it.") + "\n")
 	}
 	if r.Default {
 		b.WriteString(stOK.Render("[D] Default model: loaded after every Lemonade start (not pinned: another model can replace it); OpenCode (llm-client) and DeepSeek Harness start with it.") + "\n")
 	}
-	if typeOf(r) == "chat" && !r.Helper && !r.Has("vision") {
-		b.WriteString(stDim.Render("No vision: image requests go to the helper (or another vision model) through a Lemonade router, user."+name(r)+"-Vision.") + "\n")
+	if typeOf(r) == "chat" && !r.Has("vision") {
+		b.WriteString(stDim.Render("No vision: image requests go to its vision helper (HELPER) through a Lemonade router, user."+name(r)+"-Vision.") + "\n")
 	}
 	if r.Eval != nil {
 		fmt.Fprintf(&b, "Eval:     %s\n", stVal.Render(r.Eval.Summary()))
@@ -2150,8 +2159,7 @@ func (m *menu) helpModel(r config.Model) string {
 		b.WriteString("\n" + hdr("Notes") + "\n" + r.Notes)
 	}
 	if typeOf(r) == "chat" && !pulled(r) {
-		b.WriteString("\n\n" + hdr("Helper") + ": a small, fast chat model that runs next to the main model and does the small jobs: OpenCode's chat titles and summaries and its subagent for small tasks, DeepSeek Harness's subagent, and requests with images for main models without vision (when the helper has vision). When it fits next to the main models it stays loaded (pinned), so those jobs never wait for a model swap. Its Lemonade name ends in -Helper so llm-client can find it. " +
-			stKey.Render("h") + " makes this chat model the helper (only one is; h on the helper removes the mark).\n" +
+		b.WriteString("\n\n" + hdr("Helpers") + ": the HELPER field (right of MODEL) chooses the models that do this model's small jobs: titles, summaries, subagent work, images, voice, speech to text.\n" +
 			hdr("Default") + ": [D] in INST (space or Enter on INST: [ ] → [x] → [D] → [ ]). The default model is loaded after every Lemonade start and is the one OpenCode and DeepSeek Harness start with.")
 	}
 	return b.String()

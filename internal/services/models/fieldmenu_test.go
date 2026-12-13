@@ -63,7 +63,7 @@ func TestSamplingOverride(t *testing.T) {
 // Enter on SAMP opens its menu; a changed value is a pending change and shows in the help with the maker's value.
 func TestMenuSamplingField(t *testing.T) {
 	m := testMenu(t, false)
-	r := m.goTo(t, "qwen38-27b")
+	r := m.goTo(t, "unsloth-qwen38-27b")
 	m.col = colSamp
 	m.Update(key("enter"))
 	if m.md != mdAct || len(m.acts) != len(sampParams)+1 {
@@ -95,7 +95,7 @@ func TestMenuSamplingField(t *testing.T) {
 // Enter on BENCH offers the run and the backends; choosing one is a pending change.
 func TestMenuBenchField(t *testing.T) {
 	m := testMenu(t, false)
-	r := m.goTo(t, "qwen38-27b")
+	r := m.goTo(t, "unsloth-qwen38-27b")
 	r.Bench = &config.BenchResult{Date: "2026-12-09", ROCmPP: 335, ROCmTG: 12, VulkanPP: 357, VulkanTG: 12.3, Fastest: "vulkan", Minutes: 3}
 	m.orig[r.ID] = *r
 	m.col = colSpeed

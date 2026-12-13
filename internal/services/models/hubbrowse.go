@@ -572,7 +572,7 @@ func hubAdd(e *env.Env, kind string, d *hubDetail, b hubBuild, taken map[string]
 		return fmt.Sprintf("%s %s by %s (added from the update check on %s)", base, what, m.Author, time.Now().Format("2006-01-02"))
 	}
 	uniq := func(id string) string {
-		id = strings.ToLower(slugRe.ReplaceAllString(id, "-"))
+		id = config.IDWithPublisher(path.Dir(m.ID), strings.ToLower(slugRe.ReplaceAllString(id, "-")))
 		for taken[id] {
 			id += "-new"
 		}
@@ -601,7 +601,7 @@ func hubAdd(e *env.Env, kind string, d *hubDetail, b hubBuild, taken map[string]
 		}
 		return nm, nil
 	case "vllm":
-		name := slugRe.ReplaceAllString(base+"-vLLM", "-")
+		name := slugRe.ReplaceAllString(path.Dir(m.ID)+"-"+base+"-vLLM", "-")
 		return config.Model{ID: uniq(base + "-vllm"), Type: "chat", Family: familyOf(m.Arch, m.ID), Description: desc("on vLLM"),
 			Pull: name, PullRepo: m.ID, Recipe: "vllm", SizeGB: int(math.Ceil(b.SizeGB)), RAMGiB: int(math.Ceil(b.SizeGB*0.9313)) + 4,
 			NativeCtx: m.Ctx, Options: config.ModelOptions{Ctx: 32768},
@@ -611,13 +611,13 @@ func hubAdd(e *env.Env, kind string, d *hubDetail, b hubBuild, taken map[string]
 		if !strings.Contains(strings.ToLower(f), strings.ToLower(base)) { // ggml-base.bin of repo whisper-x: whisper-x-base
 			f = base + "-" + f
 		}
-		name := slugRe.ReplaceAllString(f, "-")
-		return config.Model{ID: uniq(name), Type: "stt", Family: "Whisper", Description: desc(path.Base(b.Name)),
+		name := slugRe.ReplaceAllString(path.Dir(m.ID)+"-"+f, "-")
+		return config.Model{ID: uniq(f), Type: "stt", Family: "Whisper", Description: desc(path.Base(b.Name)),
 			Pull: name, PullRepo: m.ID + ":" + b.Name, Recipe: "whispercpp", SizeGB: int(math.Ceil(b.SizeGB)),
 			Notes: "Added by the update check; not tested on this machine. Lemonade's whisper.cpp backend downloads and runs it."}, nil
 	case "tts":
-		name := slugRe.ReplaceAllString(base, "-")
-		return config.Model{ID: uniq(name), Type: "tts", Family: "Kokoro", Description: desc("voice"),
+		name := slugRe.ReplaceAllString(path.Dir(m.ID)+"-"+base, "-")
+		return config.Model{ID: uniq(base), Type: "tts", Family: "Kokoro", Description: desc("voice"),
 			Pull: name, PullRepo: m.ID, Recipe: "kokoro", SizeGB: int(math.Ceil(b.SizeGB)),
 			Notes: "Added by the update check; not tested on this machine. Lemonade's Kokoro backend downloads and runs it."}, nil
 	}

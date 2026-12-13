@@ -27,7 +27,7 @@ type ManModel struct {
 	Output     int
 	Vision     bool
 	Uncensored bool
-	Helper     bool // the helper model (Lemonade name ends in -Helper): subagent, titles, summaries
+	Helper     bool // user.Helper, the server's fixed name for the main helper of the loaded model: subagent, titles, summaries
 	Router     bool // a Lemonade vision router (collection.router): images go to a vision model
 }
 
@@ -85,14 +85,15 @@ func toModels(list []apiModel) []ManModel {
 		}
 		up := strings.ToUpper(m.ID)
 		unc := strings.Contains(up, "ABLITERATED") || strings.Contains(up, "UNCENSORED")
-		vision := router
+		helper := m.ID == helperName
+		vision := router && !helper // a vision router; user.Helper follows the loaded model
 		for _, l := range m.Labels {
 			if l == "vision" {
 				vision = true
 			}
 		}
 		out = append(out, ManModel{ID: m.ID, Name: strings.TrimPrefix(m.ID, "user."), Context: ctx, Output: outTok, Vision: vision, Uncensored: unc,
-			Helper: strings.HasSuffix(m.ID, "-Helper"), Router: router})
+			Helper: helper, Router: router})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -369,7 +370,11 @@ func installOpenCode(o *Options, home string) {
 	}
 }
 
-// helperID is the helper model's id ("" when the server has none).
+// helperName is the server's fixed name for the main helper (llm-provision's llm-helper points it at the helper
+// of the model Lemonade has loaded).
+const helperName = "user.Helper"
+
+// helperID is the helper's id ("" when the server has none).
 func helperID(mods []ManModel) string {
 	for _, m := range mods {
 		if m.Helper {
@@ -389,7 +394,7 @@ func agents(mods []ManModel) map[string]any {
 	ref := "lemonade/" + h
 	return map[string]any{
 		"helper": map[string]any{
-			"description": "Small, fast local model (" + strings.TrimPrefix(h, "user.") + ", with vision): quick lookups, summaries, reading files or images, simple edits. Use it for work that does not need the main model.",
+			"description": "The server's helper for the model in use (a small, fast model, or the model itself): quick lookups, summaries, reading files, simple edits. Use it for work that does not need the main model.",
 			"mode":        "subagent",
 			"model":       ref,
 		},

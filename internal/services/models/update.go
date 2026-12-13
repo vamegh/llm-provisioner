@@ -437,7 +437,7 @@ type Candidate struct {
 // newModel makes the catalog entry for a found model (install: false).
 func newModel(e *env.Env, repo, variant, mmproj string, sizeGB float64, meta map[string]any, updated, eval string, taken map[string]bool) config.Model {
 	base := strings.TrimSuffix(strings.TrimSuffix(path.Base(repo), "-GGUF"), "-gguf")
-	id := strings.ToLower(slugRe.ReplaceAllString(base+"-"+variant, "-"))
+	id := config.IDWithPublisher(path.Dir(repo), strings.ToLower(slugRe.ReplaceAllString(base+"-"+variant, "-")))
 	for taken[id] {
 		id += "-new"
 	}
@@ -449,7 +449,7 @@ func newModel(e *env.Env, repo, variant, mmproj string, sizeGB float64, meta map
 		Family:       familyOf(arch, repo),
 		Description:  fmt.Sprintf("%s %s (new: found by the update check on %s)", base, variant, time.Now().Format("2006-01-02")),
 		Source:       repo + ":" + variant,
-		LemonadeName: slugRe.ReplaceAllString(base+"-"+variant, "-"),
+		LemonadeName: slugRe.ReplaceAllString(path.Dir(repo)+"-"+base+"-"+variant, "-"), // with the publisher: unique per build
 		MMProj:       mmproj,
 		SizeGB:       int(math.Ceil(sizeGB)),
 		RAMGiB:       int(math.Ceil(sizeGB*0.9313)) + 4,

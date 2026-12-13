@@ -68,6 +68,15 @@ func (m *menu) added(repo string) map[string]string {
 			src = r.PullRepo
 		}
 		rp, v, _ := strings.Cut(src, ":")
+		if src == "" && r.HF != nil && len(r.HF.Files) > 0 { // a catalog entry with a file list: its build from the files
+			rp = r.HF.Files[0].Repo
+			for _, inc := range r.HF.Files[0].Include {
+				if b := buildOf(strings.ReplaceAll(inc, "*", "x")); b != "" {
+					v = b
+					break
+				}
+			}
+		}
 		if strings.EqualFold(rp, repo) {
 			out[v] = r.ID
 		}
@@ -502,7 +511,7 @@ func (m *menu) keyHubList(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if h.cur < len(v)-1 {
 			h.cur++
 		}
-	case "left", "h":
+	case "left":
 		if h.col > 0 {
 			h.col--
 		}
@@ -680,7 +689,7 @@ func (m *menu) addBuild(kind string, d *hubDetail, b hubBuild) (string, bool) {
 	return nm.ID, true
 }
 
-// ---- the keys of each screen (footer and F1) ------------------------------------------------------------------
+// ---- the keys of each screen (footer and h) ------------------------------------------------------------------
 
 func (m *menu) hubKeys() (string, []keyHint) {
 	h := m.hub

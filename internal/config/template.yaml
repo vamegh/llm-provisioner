@@ -224,11 +224,17 @@ trusted_publishers:
 #                   (extra llama-server arguments; "-ngl all -fit off" is always added)
 #   dgpu            optional: replaces options when an external GPU is present
 #   abilities       what the model does natively: vision, tts, stt, image, tools (vision is also implied by mmproj).
-#                   A chat model without vision gets image requests routed to a vision model (Lemonade router).
-#   helper          true = the small helper model (OpenCode / dsh subagent, titles and summaries); only one
-#                   model can be the helper (h in the models menu). Its Lemonade name ends in -Helper.
+#                   A chat model without vision gets image requests routed to its vision helper (Lemonade router).
+#   helper          true = the recommended helper (tested as one); offered first in the HELPER menu. Only one.
+#   helpers         a chat model's helpers (HELPER in the models menu); a missing key = the default:
+#                     main    titles, summaries, subagent work: self (default: the model itself) or a chat model id
+#                     vision  image requests when the model has no vision: a chat model id with vision, or none
+#                             (default: the smallest one set to install that runs next to it)
+#                     voice   text to speech: a tts model id or none (default: the installed one)
+#                     stt     speech to text: an stt model id or none (default: the installed one)
+#                   Clients call the main helper as user.Helper; llm-helper points it at the loaded model's.
 #   default         true = the default chat model: loaded after every Lemonade start, and the model OpenCode
-#                   (llm-client) and DeepSeek Harness start with; only one (m in the models menu).
+#                   (llm-client) and DeepSeek Harness start with; only one ([D] in INST of the models menu).
 #   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
 #                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
 #   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
@@ -236,7 +242,7 @@ trusted_publishers:
 #                   mode: quick for the quick eval); the rank is calculated from the scores
 # Hugging Face token for gated repos: environment variable HF_TOKEN.
 model_catalog:
-  - id: flashnext-q4kxl
+  - id: unsloth-flashnext-q4kxl
     description: 'Qwen3.8-Flash-Next Q4_K_XL: strong all-round model (MoE, vision, tools)'
     default: true
     type: chat
@@ -280,7 +286,7 @@ model_catalog:
       ledger_min: 39
       plan_min: 36
       coding_min: 87
-  - id: flashnext-iq4xs
+  - id: unsloth-flashnext-iq4xs
     description: 'Qwen3.8-Flash-Next IQ4_XS: same model, smaller file (94 GB)'
     type: chat
     family: Qwen
@@ -307,7 +313,7 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
-  - id: qwen38-27b
+  - id: unsloth-qwen38-27b
     description: 'Qwen3.8-27B dense, vision, MTP: precise (~26 t/s with MTP)'
     type: chat
     family: Qwen
@@ -355,7 +361,7 @@ model_catalog:
       winogrande: 73.75
       minutes: 7
       estimated: true
-  - id: qwen4-35b
+  - id: unsloth-qwen4-35b
     description: 'Qwen4-35B-A3B Q4_K_XL: MoE 3B active, very fast, 1M ctx, vision, MTP'
     type: chat
     family: Qwen
@@ -414,7 +420,7 @@ model_catalog:
       vulkan_tg: 45.541828
       fastest: vulkan
       minutes: 1
-  - id: qwen4-35b-q8
+  - id: unsloth-qwen4-35b-a3b-ud-q8_k_xl
     description: 'Qwen4-35B-A3B Q8_K_XL: near-lossless build of Qwen4-35B (MoE 3B active, 1M ctx, vision, MTP)'
     type: chat
     family: Qwen
@@ -473,7 +479,7 @@ model_catalog:
       coding_min: 13
       plan_bonus: [P39, P45, P47, P48]
       plan_min: 17
-  - id: gpt-oss-20b
+  - id: unsloth-gpt-oss-20b
     description: 'gpt-oss-20b: very fast small model for quick tasks (~80 t/s)'
     type: chat
     family: gpt-oss
@@ -517,7 +523,7 @@ model_catalog:
       winogrande: 68.75
       minutes: 2
       estimated: true
-  - id: glm53-flash
+  - id: unsloth-glm53-flash
     description: 'GLM-5.3-Flash Q2_K_XL: thorough reasoning (slow, ~18 t/s)'
     type: chat
     family: GLM
@@ -563,7 +569,7 @@ model_catalog:
       winogrande: 72.75
       minutes: 26
       estimated: true
-  - id: gemma4-31b
+  - id: unsloth-gemma4-31b
     description: 'Gemma 4 31B: short, accurate answers, vision'
     type: chat
     family: Gemma
@@ -609,7 +615,7 @@ model_catalog:
       winogrande: 63.5
       minutes: 6
       estimated: true
-  - id: gpt-oss-120b
+  - id: unsloth-gpt-oss-120b
     description: 'gpt-oss-120b: fast big model for chat and drafts, not for data-safety work'
     type: chat
     family: gpt-oss
@@ -654,7 +660,7 @@ model_catalog:
       winogrande: 71.25
       minutes: 4
       estimated: true
-  - id: dsv41-coder
+  - id: ista-daslab-dsv41-coder
     description: 'DeepSeek-V4.1 Flash Coder (expert-pruned IQ2_XXS): deep code and data audits; 1M context; 110 GB Engram table stays on SSD'
     type: chat
     family: DeepSeek
@@ -708,7 +714,7 @@ model_catalog:
       ledger_min: 39
       plan_min: 106
       coding_min: 842
-  - id: mistral-small-4
+  - id: unsloth-mistral-small-4
     description: 'Mistral Small 4 119B Q4_K_XL: fast (~23 t/s), 1M context'
     type: chat
     family: Mistral
@@ -747,7 +753,7 @@ model_catalog:
       ledger_min: 3
       plan_min: 3
       coding_min: 6
-  - id: qwen35-122b
+  - id: unsloth-qwen35-122b
     description: 'Qwen3.5-122B-A10B Q4_K_XL: older Qwen'
     type: chat
     family: Qwen
@@ -773,7 +779,7 @@ model_catalog:
     options:
       ctx: 262144
       backend: vulkan
-  - id: qwen3-coder-30b
+  - id: unsloth-qwen3-coder-30b
     description: 'Qwen3-Coder-30B-A3B Q4_K_M: fast coder (~80 t/s), good tool calls'
     type: chat
     family: Qwen
@@ -797,7 +803,7 @@ model_catalog:
     options:
       ctx: 262144
       backend: vulkan
-  - id: dsv4-flash-iq3s
+  - id: unsloth-dsv4-flash-iq3s
     description: 'DeepSeek-V4-Flash IQ3_S: 524k context (1M too tight), ~15 t/s'
     type: chat
     family: DeepSeek
@@ -836,7 +842,7 @@ model_catalog:
       ledger_min: 65
       plan_min: 55
       coding_min: 52
-  - id: dsv4-flash-iq3xxs
+  - id: unsloth-dsv4-flash-iq3xxs
     description: 'DeepSeek-V4-Flash IQ3_XXS: 1M context, ~15 t/s'
     type: chat
     family: DeepSeek
@@ -859,7 +865,7 @@ model_catalog:
     options:
       ctx: 1048576
       backend: rocm
-  - id: dsv41-iq1m
+  - id: ista-daslab-dsv41-iq1m
     description: 'DeepSeek-V4.1-Flash IQ1_M (748B, unpruned): deepest number and reference checks; slow'
     type: chat
     family: DeepSeek
@@ -911,7 +917,7 @@ model_catalog:
       minutes: 89
       ledger_min: 41
       coding_min: 47
-  - id: dsv41-iq2xxs
+  - id: ista-daslab-dsv41-iq2xxs
     description: 'DeepSeek-V4.1-Flash IQ2_XXS (unpruned): needs both GPUs, 98k context'
     type: chat
     family: DeepSeek
@@ -950,7 +956,7 @@ model_catalog:
       backend: vulkan
       device: Vulkan0,Vulkan1
       args: -lm mmap
-  - id: hy4-maya-l
+  - id: peasantsmith-hy4-maya-l
     description: 'Hy4-Flash Maya-L IQ4_XS (Tencent Hy4 fine-tune): 1M context, text only (its vision file fails on current llama.cpp)'
     type: chat
     family: Hunyuan
@@ -980,7 +986,7 @@ model_catalog:
     options:
       ctx: 1048576
       backend: vulkan
-  - id: abl-flashnext-q4kxl
+  - id: huihui-ai-abl-flashnext-q4kxl
     description: 'ABLITERATED Qwen3.8-Flash-Next Q4_K_XL (huihui-ai v2): safety refusals removed'
     type: chat
     family: Qwen
@@ -1031,7 +1037,7 @@ model_catalog:
       ledger_min: 44
       plan_min: 49
       coding_min: 98
-  - id: abl-flashnext-iq4xs
+  - id: huihui-ai-abl-flashnext-iq4xs
     description: 'ABLITERATED Qwen3.8-Flash-Next IQ4_XS (huihui-ai v2): safety refusals removed'
     type: chat
     family: Qwen
@@ -1065,7 +1071,7 @@ model_catalog:
       ctx: 262144
       backend: vulkan
       args: -lzm on
-  - id: abl-27b-iq4xs
+  - id: huihui-ai-abl-27b-iq4xs
     description: 'ABLITERATED Qwen3.8-27B IQ4_XS (huihui-ai): safety refusals removed'
     type: chat
     family: Qwen
@@ -1116,7 +1122,7 @@ model_catalog:
       ledger_min: 55
       plan_min: 49
       coding_min: 117
-  - id: qwen35-4b-helper
+  - id: unsloth-qwen35-4b-helper
     description: 'Qwen3.5-4B (MTP) helper: small, fast, vision; thinking off. Titles, summaries and subagent work next to the big model'
     type: chat
     family: Qwen
@@ -1161,7 +1167,7 @@ model_catalog:
       coding_total: 145
       minutes: 3
       coding_min: 3
-  - id: qwen36-35b-fp8-vllm
+  - id: lemonade-qwen36-35b-fp8-vllm
     description: 'Qwen3.6-35B-A3B FP8 on vLLM (MoE, vision, tools): needs vLLM (setup, Optional)'
     type: chat
     family: Qwen
@@ -1176,7 +1182,7 @@ model_catalog:
     abilities:
       - vision
       - tools
-  - id: qwen36-27b-fp8-vllm
+  - id: lemonade-qwen36-27b-fp8-vllm
     description: 'Qwen3.6-27B FP8 on vLLM (dense, vision, tools): needs vLLM (setup, Optional)'
     type: chat
     family: Qwen
@@ -1191,7 +1197,7 @@ model_catalog:
     abilities:
       - vision
       - tools
-  - id: gemma4-e4b-npu
+  - id: lemonade-gemma4-e4b-npu
     description: 'Gemma 4 E4B on the NPU (FastFlowLM): small and low-power, leaves the GPU free; needs the NPU (setup, Optional)'
     type: chat
     family: Gemma
@@ -1203,7 +1209,7 @@ model_catalog:
     notes: 'Lemonade FastFlowLM model; it runs on the NPU, not the GPU (system memory, not the GPU memory limit). Not measured on this tool yet.'
     options:
       ctx: 32768
-  - id: kokoro-v1
+  - id: lemonade-kokoro-v1
     description: 'Kokoro v1: voice (text to speech), served by Lemonade (/api/v1/audio/speech, MCP lemonade_text_to_speech)'
     type: tts
     family: Kokoro
@@ -1212,7 +1218,7 @@ model_catalog:
     size_gb: 1
     ram_gib: 1
     notes: 'Lemonade registry model (recipe kokoro), downloaded and run by Lemonade itself. Loaded on demand when called; it does not use a chat slot.'
-  - id: whisper-large-v3-turbo
+  - id: lemonade-whisper-large-v3-turbo
     description: 'Whisper Large v3 Turbo: speech to text, served by Lemonade (/api/v1/audio/transcriptions, MCP lemonade_transcribe_audio)'
     type: stt
     family: Whisper

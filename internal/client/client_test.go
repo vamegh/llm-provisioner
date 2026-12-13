@@ -38,18 +38,19 @@ func TestToModels(t *testing.T) {
 	}
 }
 
-// Revision 3: the helper gets the subagent and the title / summary agents, routers accept images, speech models
-// are left out, and Lemonade's MCP server is added with the key header.
+// The fixed helper name user.Helper gets the subagent and the title / summary agents, vision routers accept images,
+// speech models are left out, and Lemonade's MCP server is added with the key header.
 func TestHelperRouterMCP(t *testing.T) {
 	l := []apiModel{
 		{ID: "user.Main", Downloaded: true, Recipe: "llamacpp"},
 		{ID: "user.Main-Vision", Recipe: "collection.router"},
 		{ID: "user.Qwen3.5-4B-MTP-Helper", Downloaded: true, Recipe: "llamacpp", Labels: []string{"vision"}},
-		{ID: "kokoro-v1", Downloaded: true, Recipe: "kokoro"},
+		{ID: "user.Helper", Recipe: "collection.router"},
+		{ID: "lemonade-kokoro-v1", Downloaded: true, Recipe: "kokoro"},
 	}
 	m := toModels(l)
-	if len(m) != 3 {
-		t.Fatalf("want 3 chat models, got %+v", m)
+	if len(m) != 4 {
+		t.Fatalf("want 4 chat models, got %+v", m)
 	}
 	for _, x := range m {
 		if x.ID == "user.Main-Vision" && (!x.Router || !x.Vision) {
@@ -58,15 +59,27 @@ func TestHelperRouterMCP(t *testing.T) {
 		if x.ID == "user.Main" && x.Vision {
 			t.Errorf("main has no vision: %+v", x)
 		}
+		if x.ID == "user.Helper" && (!x.Helper || x.Vision) {
+			t.Errorf("user.Helper: %+v", x)
+		}
+		if x.ID == "user.Qwen3.5-4B-MTP-Helper" && x.Helper {
+			t.Errorf("a model named -Helper is not the helper any more: %+v", x)
+		}
 	}
-	if helperID(m) != "user.Qwen3.5-4B-MTP-Helper" {
+	if helperID(m) != "user.Helper" {
 		t.Fatalf("helper: %q", helperID(m))
 	}
 	a := agents(m)
-	if a["helper"].(map[string]any)["mode"] != "subagent" || a["title"].(map[string]any)["model"] != "lemonade/user.Qwen3.5-4B-MTP-Helper" {
+	if a["helper"].(map[string]any)["mode"] != "subagent" || a["title"].(map[string]any)["model"] != "lemonade/user.Helper" {
 		t.Fatalf("agents: %+v", a)
 	}
-	if agents(m[:1]) != nil {
+	var noHelper []ManModel
+	for _, x := range m {
+		if !x.Helper {
+			noHelper = append(noHelper, x)
+		}
+	}
+	if agents(noHelper) != nil {
 		t.Fatal("agents without a helper")
 	}
 	s := mcpServer("http://h:13305/api/v1", "K")
@@ -93,7 +106,7 @@ func TestTrimBackups(t *testing.T) {
 // The server's default is the chat model loaded without a pin (the helper is pinned).
 func TestServerDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"all_models_loaded":[{"model_name":"user.Small-Helper","pinned":true},{"model_name":"kokoro-v1","pinned":false},{"model_name":"user.Big","pinned":false}]}`))
+		_, _ = w.Write([]byte(`{"all_models_loaded":[{"model_name":"user.Small-Helper","pinned":true},{"model_name":"lemonade-kokoro-v1","pinned":false},{"model_name":"user.Big","pinned":false}]}`))
 	}))
 	defer srv.Close()
 	mods := []ManModel{{ID: "user.Big"}, {ID: "user.Small-Helper", Helper: true}}

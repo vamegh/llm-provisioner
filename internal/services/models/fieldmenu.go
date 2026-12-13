@@ -31,8 +31,8 @@ func (m *menu) backendInUse(r config.Model) (string, string) {
 	switch {
 	case strings.Contains(modelOpts(m.e, r).Device, ","):
 		return b, "both GPUs at this context: only Vulkan drives the external GPU here"
-	case r.Helper && m.e.HW.HaveDGPU:
-		return b, "the helper runs on the external GPU with Vulkan"
+	case onEGPU(m.e, r):
+		return b, "a helper on the external GPU runs with Vulkan"
 	case r.Backend != "":
 		return b, "your choice"
 	case r.Bench != nil && r.Bench.Fastest != "":
@@ -397,6 +397,12 @@ func (m *menu) openAct() {
 		return
 	}
 	switch m.col {
+	case colHelper:
+		if !servedChat(*r) {
+			m.msg = r.ID + " is not a chat model: only chat models have helpers"
+			return
+		}
+		m.acts = m.helperActs(r)
 	case colSpeed:
 		if !llamaChat(*r) {
 			m.msg = r.ID + " is not a llama.cpp (GGUF) chat model: it has no ROCm / Vulkan choice"
@@ -441,6 +447,11 @@ func (m *menu) keyAct(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case "esc", "q":
+		if m.col == colHelper && m.helperRole != "" { // back to the roles
+			m.helperRole = ""
+			m.openAct()
+			break
+		}
 		m.md = mdNone
 	}
 	return m, nil
@@ -452,14 +463,17 @@ func (m *menu) actTitle() string {
 	if r != nil {
 		id = r.ID + ": "
 	}
-	return id + map[colID]string{colSpeed: "benchmark and backend", colSamp: "sampling", colRank: "eval", colPPL: "perplexity"}[m.col]
+	if m.col == colHelper && m.helperRole != "" {
+		return id + "helpers: " + strings.ToLower(roleLabel[m.helperRole])
+	}
+	return id + map[colID]string{colHelper: "helpers", colSpeed: "benchmark and backend", colSamp: "sampling", colRank: "eval", colPPL: "perplexity"}[m.col]
 }
 
 func (m *menu) actLines() []string {
 	l := []string{""}
 	for i, a := range m.acts {
 		mark := "   "
-		if m.col == colSpeed && i > 0 {
+		if (m.col == colSpeed && i > 0) || (m.col == colHelper && m.helperRole != "") {
 			mark = map[bool]string{true: stOK.Render("(•)"), false: "( )"}[a.on]
 		}
 		if m.col == colSamp && i < len(sampParams) && a.on {
@@ -481,6 +495,12 @@ func (m *menu) actLines() []string {
 	}
 	if m.col == colSpeed {
 		hint = append(hint, "  A backend change applies on Apply; the benchmark starts at once.")
+	}
+	if m.col == colHelper {
+		hint = []string{"  ↑↓ choose   Enter open the role   Esc back", "  Only helpers that run next to the model without swapping are listed; changes apply on Apply"}
+		if m.helperRole != "" {
+			hint = []string{"  ↑↓ choose   Enter use it   Esc back to the roles", "  Best place first: external GPU, NPU, iGPU next to the model"}
+		}
 	}
 	l = append(l, "")
 	for _, h := range hint {

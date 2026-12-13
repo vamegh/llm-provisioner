@@ -92,3 +92,46 @@ func TestMovePerplexity(t *testing.T) {
 		t.Fatalf("%+v %+v", m.Eval, m.Perplexity)
 	}
 }
+
+// A chat model's helpers: one role at a time, an empty set is nil (nothing written), and they survive a save.
+func TestHelperSet(t *testing.T) {
+	h := SetRole(nil, "main", "unsloth-qwen35-4b-helper")
+	h = SetRole(h, "vision", "none")
+	if h.Role("main") != "unsloth-qwen35-4b-helper" || h.Role("vision") != "none" || h.Role("voice") != "" {
+		t.Fatalf("%+v", h)
+	}
+	if SetRole(SetRole(h, "main", ""), "vision", "") != nil {
+		t.Fatal("an empty set is nil")
+	}
+	dir := t.TempDir()
+	o := Defaults()
+	o.ConfigFile = dir + "/c.yaml"
+	Load(o, o.ConfigFile)
+	for i := range o.ModelCatalog {
+		if o.ModelCatalog[i].ID == "unsloth-qwen38-27b" {
+			o.ModelCatalog[i].Helpers = h
+		}
+	}
+	SaveQuiet(o)
+	n := Defaults()
+	n.ConfigFile = o.ConfigFile
+	Load(n, n.ConfigFile)
+	LoadCatalog(n)
+	for _, m := range n.Catalog {
+		if m.ID == "unsloth-qwen38-27b" && (m.Helpers == nil || m.Helpers.Main != "unsloth-qwen35-4b-helper" || m.Helpers.Vision != "none") {
+			t.Fatalf("after save: %+v", m.Helpers)
+		}
+	}
+}
+
+// Only the same build of the same repo is a duplicate: two publishers' builds with one Lemonade name are not.
+func TestBuildKey(t *testing.T) {
+	manual := Model{HF: &HFSpec{Files: []HFFile{{Repo: "unsloth/Qwen4-35B-A3B-GGUF", Include: []string{"UD-Q8_K_XL/*.gguf", "mmproj-BF16.gguf"}}}}}
+	upd := Model{Source: "unsloth/Qwen4-35B-A3B-GGUF:UD-Q8_K_XL"}
+	if buildKey(manual) != buildKey(upd) {
+		t.Fatalf("%q vs %q", buildKey(manual), buildKey(upd))
+	}
+	if buildKey(Model{Source: "AtomicChat/X-GGUF:Q4_K_M"}) == buildKey(Model{Source: "OpenUncensored/X-GGUF:Q4_K_M"}) {
+		t.Fatal("two publishers are two models")
+	}
+}

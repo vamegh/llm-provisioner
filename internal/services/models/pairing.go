@@ -9,11 +9,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"llm-provisioner/internal/config"
 	"llm-provisioner/internal/env"
-	"llm-provisioner/internal/paths"
 	"llm-provisioner/internal/services/lemonade"
 	"llm-provisioner/internal/sys"
 )
@@ -95,7 +93,6 @@ func selectedModels(e *env.Env) []config.Model {
 	return l
 }
 
-// helperOf is the selected helper model (the first one marked helper).
 // defaultOf is the default chat model of a list.
 func defaultOf(list []config.Model) (config.Model, bool) {
 	for _, m := range list {
@@ -106,11 +103,7 @@ func defaultOf(list []config.Model) (config.Model, bool) {
 	return config.Model{}, false
 }
 
-// startLoads: after a lemond start there is a helper to pin or a default model to load.
-func startLoads() bool {
-	return sys.StateGet("helper_pin") != "" || sys.StateGet("default_model") != ""
-}
-
+// helperOf is the recommended helper (helper: true) of a list.
 func helperOf(list []config.Model) (config.Model, bool) {
 	for _, m := range list {
 		if m.Helper {
@@ -118,69 +111,6 @@ func helperOf(list []config.Model) (config.Model, bool) {
 		}
 	}
 	return config.Model{}, false
-}
-
-// mainModels are the selected chat models that are not the helper.
-func mainModels(list []config.Model) []config.Model {
-	var l []config.Model
-	for _, m := range list {
-		if servedChat(m) && !m.Helper {
-			l = append(l, m)
-		}
-	}
-	return l
-}
-
-// pairing decides how many chat models Lemonade keeps loaded (max_loaded_models): 2 when the helper can stay next to
-// the biggest main model (on the external GPU, or both fit in the iGPU's memory), else 1 (the helper then swaps with
-// the main model). It returns the number and a sentence for the output.
-func pairing(e *env.Env, list []config.Model) (int, string) {
-	h, ok := helperOf(list)
-	if !ok {
-		return 1, "no helper model selected: one chat model at a time"
-	}
-	if e.HW.HaveDGPU {
-		if b, ok := limitBoth(e); ok {
-			for _, m := range mainModels(list) {
-				o := modelOpts(e, m)
-				if strings.Contains(o.Device, ",") { // split over both GPUs: the helper uses part of the external GPU
-					need := memAt(m, o.Ctx) + memAt(h, modelOpts(e, h).Ctx)
-					if need > float64(b-headroomGiB) {
-						return 1, fmt.Sprintf("helper %s and %s (both GPUs) do not fit together (%.0f GiB, limit %d): the helper is not pinned and swaps with the main model, every helper call reloads it (untick the helper or that model)", h.ID, m.ID, need, b-headroomGiB)
-					}
-				}
-			}
-		}
-		return 2, fmt.Sprintf("helper %s on the external GPU, next to the main model", h.ID)
-	}
-	big, bigID := 0.0, ""
-	for _, m := range mainModels(list) {
-		if n := memAt(m, modelOpts(e, m).Ctx); n > big {
-			big, bigID = n, m.ID
-		}
-	}
-	need := big + memAt(h, modelOpts(e, h).Ctx)
-	limit := float64(limitOne(e) - headroomGiB)
-	if bigID == "" || need <= limit {
-		return 2, fmt.Sprintf("helper %s next to the main model (%.0f of %.0f GiB)", h.ID, need, limit)
-	}
-	return 1, fmt.Sprintf("helper %s and %s do not fit together (%.0f GiB, limit %.0f): the helper is not pinned and swaps with the main model, every helper call reloads it (untick the helper or that model)", h.ID, bigID, need, limit)
-}
-
-// visionModel is the model image requests go to: the helper when it has vision, else the smallest selected chat model
-// with vision.
-func visionModel(list []config.Model) (config.Model, bool) {
-	if h, ok := helperOf(list); ok && h.Has("vision") {
-		return h, true
-	}
-	var best config.Model
-	found := false
-	for _, m := range list {
-		if typeOf(m) == "chat" && !pulled(m) && m.Has("vision") && (!found || m.RAMGiB < best.RAMGiB) {
-			best, found = m, true
-		}
-	}
-	return best, found
 }
 
 // routerName is the Lemonade name of the router for a main model.
@@ -204,17 +134,11 @@ func routerPolicy(main, vision config.Model) map[string]any {
 	}
 }
 
-// routers lists the routers this run wants: one per selected main model without vision, when a vision model exists.
-func routers(list []config.Model) []map[string]any {
-	v, ok := visionModel(list)
-	if !ok {
-		return nil
-	}
+// routers lists the vision routers this run wants: one per chat model without vision that has a vision helper.
+func routers(e *env.Env, list []config.Model) []map[string]any {
 	var out []map[string]any
-	for _, m := range mainModels(list) {
-		if !m.Has("vision") && m.ID != v.ID {
-			out = append(out, routerPolicy(m, v))
-		}
+	for _, p := range visionPairs(e, list) {
+		out = append(out, routerPolicy(p[0], p[1]))
 	}
 	return out
 }
@@ -228,7 +152,7 @@ func RouterNames() []string {
 
 // setupRouters registers the wanted routers with Lemonade (validated first) and deletes the ones no longer wanted.
 func setupRouters(e *env.Env, list []config.Model) {
-	want := routers(list)
+	want := routers(e, list)
 	keep := map[string]bool{}
 	var names []string
 	for _, p := range want {
@@ -278,7 +202,7 @@ func setupRouters(e *env.Env, list []config.Model) {
 	sys.StateSet("routers", string(b))
 }
 
-// helperDevice puts the helper on the external GPU when there is one (Vulkan; the iGPU is device 0 by default).
+// helperDevice puts a helper on the external GPU (Vulkan; the iGPU is device 0 by default).
 func helperDevice(e *env.Env, o config.ModelOptions) config.ModelOptions {
 	if !e.HW.HaveDGPU {
 		return o
@@ -297,17 +221,16 @@ func setMaxLoaded(e *env.Env, n int) {
 	sys.StateSet("max_loaded_models", strconv.Itoa(n))
 }
 
-// helperLine is the helper's one-line summary for the plan output.
+// helperLine is the helpers' one-line summary for the plan output.
 func helperLine(e *env.Env, list []config.Model) string {
-	_, s := pairing(e, list)
-	if v, ok := visionModel(list); ok {
-		var ids []string
-		for _, p := range routers(list) {
-			ids = append(ids, strings.TrimPrefix(p["model_name"].(string), "user."))
-		}
-		if len(ids) > 0 {
-			s += "; image requests of " + strings.Join(ids, ", ") + " go to " + v.ID
-		}
+	n, why := loadedAtOnce(e, list)
+	s := fmt.Sprintf("%d chat model(s) loaded at once (%s)", n, why)
+	var ids []string
+	for _, p := range visionPairs(e, list) {
+		ids = append(ids, p[0].ID+" -> "+p[1].ID)
+	}
+	if len(ids) > 0 {
+		s += "; image requests: " + strings.Join(ids, ", ")
 	}
 	return s
 }
@@ -334,15 +257,18 @@ func AgentModels(e *env.Env) []AgentModel {
 			continue
 		}
 		ctx := modelOpts(e, m).Ctx
-		out = append(out, AgentModel{ID: lemonadeID(m), Vision: m.Has("vision"), Ctx: ctx, Helper: m.Helper, Default: m.Default})
+		out = append(out, AgentModel{ID: lemonadeID(m), Vision: m.Has("vision"), Ctx: ctx, Default: m.Default})
 		if routerOf[routerName(m)] {
 			out = append(out, AgentModel{ID: routerName(m), Vision: true, Ctx: ctx})
 		}
 	}
+	if HelperTarget() != "" { // the fixed name of the main helper (follows the loaded model)
+		out = append(out, AgentModel{ID: HelperRouter, Ctx: 32768, Helper: true})
+	}
 	return out
 }
 
-// Helper is the helper model set to install (the first one), for verify and llm-provision eval.
+// Helper is the recommended helper when it is set to install, for verify.
 func Helper(e *env.Env) (config.Model, bool) {
 	config.LoadCatalog(e.O)
 	var l []config.Model
@@ -402,77 +328,22 @@ func MainFile(m config.Model) string {
 	return ""
 }
 
-// HelperUnit loads the helper model pinned, and the default model (not pinned), after every start of lemond:
-// Lemonade forgets a pin when it restarts and loads no model by itself.
-// With the helper pinned and max_loaded_models 2, the helper keeps one slot and the main models share the other, so
-// two main models never load together.
+// HelperUnit is llm-helper.service: helper-watch (helpers.go).
 const HelperUnit = "llm-helper.service"
 
-// setHelperPin records the model to pin (state helper_pin, "" = none) and writes the unit. Only a helper that fits
-// next to every selected main model (pairing 2) is pinned; otherwise nothing is.
-func setHelperPin(e *env.Env, list []config.Model, n int) {
-	id, def := "", ""
-	if h, ok := helperOf(list); ok && n == 2 {
-		id = lemonadeID(h)
-	}
-	if d, ok := defaultOf(list); ok && !d.Helper {
+// setDefaultModel records the default chat model (state default_model) for llm-client and dsh.
+func setDefaultModel(e *env.Env, list []config.Model) {
+	def := ""
+	if d, ok := defaultOf(list); ok {
 		def = lemonadeID(d)
 	}
 	if e.O.DryRun {
-		if id != "" {
-			sys.Dry("pin the helper %s in Lemonade after every lemond start (%s)", id, HelperUnit)
-		}
 		if def != "" {
 			sys.Dry("load the default model %s after every lemond start (%s)", def, HelperUnit)
 		}
 		return
 	}
-	sys.StateSet("helper_pin", id)
 	sys.StateSet("default_model", def)
-	sys.WriteFile("/etc/systemd/system/"+HelperUnit, fmt.Sprintf(`[Unit]
-Description=Load the helper model pinned and the default model in Lemonade (llm-provision; state keys helper_pin, default_model)
-After=lemond.service
-BindsTo=lemond.service
-PartOf=lemond.service
-
-[Service]
-Type=oneshot
-RemainAfterExit=yes
-TimeoutStartSec=600
-ExecStart=%s helper-pin
-
-[Install]
-WantedBy=lemond.service
-`, paths.BinPath), 0644, "")
-	_ = sys.Run("systemctl", "daemon-reload")
-	_ = sys.Run("systemctl", "enable", HelperUnit)
-}
-
-// PinHelper loads the recorded helper pinned (the start command of llm-helper.service; eval calls it again after
-// llama-perplexity, which unloads every model). No recorded helper: nothing to do.
-func PinHelper(e *env.Env) error {
-	id, def := sys.StateGet("helper_pin"), sys.StateGet("default_model")
-	if id == "" && def == "" {
-		return nil
-	}
-	if !lemonade.WaitReady(e) {
-		return fmt.Errorf("Lemonade does not answer")
-	}
-	if id != "" {
-		out, err := lemonade.PostWait(e, "/api/v1/load", map[string]any{"model_name": id, "pinned": true}, 10*time.Minute)
-		if err != nil {
-			return fmt.Errorf("load %s pinned: %v: %s", id, err, sys.FirstLines(string(out), 3))
-		}
-		fmt.Println("helper " + id + " loaded and pinned")
-	}
-	if def != "" { // not pinned: a request for another chat model can replace it
-		out, err := lemonade.PostWait(e, "/api/v1/load", map[string]any{"model_name": def}, 20*time.Minute)
-		if err != nil {
-			return fmt.Errorf("load the default model %s: %v: %s", def, err, sys.FirstLines(string(out), 3))
-		}
-		fmt.Println("default model " + def + " loaded")
-	}
-	return nil
 }
 
 // DefaultModel is the Lemonade id of the default chat model this server loads after every start ("" = none).

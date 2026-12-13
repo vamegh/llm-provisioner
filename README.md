@@ -19,9 +19,9 @@ A second program, `llm-client`, sets up [OpenCode](https://opencode.ai) on your 
   be split over both.
 - **A models menu** to choose, download, move, update and remove models, with the memory, speed and context each
   needs on this machine, the sampling settings of each model, and its test results.
-- **Extra abilities around the chat models**: a small helper model (titles, summaries, subagent work), image input
-  for models without vision, voice (text to speech) and speech to text, all through the same API and Lemonade's MCP
-  server.
+- **Helpers for each chat model**: a model for the small jobs (titles, summaries, subagent work), image input for
+  models without vision, voice (text to speech) and speech to text, chosen per model, all through the same API and
+  Lemonade's MCP server.
 - **A ranking of your models** from tests with exact answers (reasoning and coding), so you can pick the best one.
   The config file comes with the results measured on a Ryzen AI Max+ 395, so a new install is ranked from the start.
 - **A benchmark per model** (ROCm against Vulkan); each model runs on the faster backend.
@@ -72,8 +72,10 @@ llm-client --url http://<server>:13305     # asks for the API key: sudo llm-prov
 | `sudo llm-provision eval [--quick] [model ...]` | Ranks the installed chat models (see [Ranking](#ranking-your-models)). |
 | `sudo llm-provision perplexity [--test=hellaswag\|winogrande\|both] [model ...]` | Runs llama.cpp's llama-perplexity on the models (information only). |
 | `sudo llm-provision bench [model ...]` | Measures each model on ROCm and on Vulkan; the faster backend becomes its backend. |
+| `sudo llm-provision eval-rescore` | Scores the saved eval answers again (after the answer key changed). |
+| `llm-provision version` | Prints the version. |
 
-Every command except `install` asks you to run `install` first.
+Every command except `install`, `version` and `help` asks you to run `install` first.
 
 ## The setup menu
 
@@ -106,6 +108,12 @@ optional parts.
 
 ![The models menu](docs/images/models-menu.gif)
 
+Model ids start with their publisher, the Hugging Face account the model comes from (for example
+`unsloth-qwen38-27b`; `lemonade-` for models from Lemonade's own registry); the MODEL help names the publisher.
+When two publishers' builds would get the same Lemonade name, the publisher goes in front of that name too, so
+neither replaces the other. Older config files are renamed once, automatically (a backup is kept; the model files
+move on the same disk, nothing is downloaded again).
+
 `sudo llm-provision models` shows the free space per disk and the GPU memory at the top, the models on the left
 (grouped by type, family and how they run: llama.cpp (GGUF), vLLM, NPU or Lemonade's own backends; every group
 folds), and help for the focused field on the right.
@@ -117,30 +125,30 @@ folds), and help for the focused field on the right.
 | space / x / Enter | on INST: `[ ]` → `[x]` install → `[D]` install and make it the default model → `[ ]` remove (Enter changes the focused field) |
 | d | move the model to the other disk |
 | c | context size: recommended, tested, the largest on one GPU or on both GPUs, the model's maximum, or a number |
-| h | make the chat model under the cursor the helper (below) |
 | e | the eval screen (ranking), for several models |
 | p | the perplexity screen, for several models |
 | b | the benchmark screen (ROCm against Vulkan), for several models |
 | r | the space kept free on each disk |
-| a | apply: shows every download, move, deletion and settings change (context, backend, sampling), then does them |
+| a | apply: shows every download, move, deletion and settings change (context, backend, sampling, helpers), then does them |
 | u | the Update menu: update installed models, browse Hugging Face for new ones, the publisher safe list (below) |
 | / | search |
 | f | filter: installed or not, where it fits, size, type, family, abliterated builds |
 | s | sort: catalog order, rank, size, memory, speed, name |
 | z | fold or open every family |
 | q | quit (asks when changes are not applied) |
-| F1 | every key of the screen you are on |
+| h | every key of the screen you are on |
 | ? | move into the help panel to scroll a long help text (↑↓, `<` `>` page, Esc back) |
 
 The footer shows the keys of the screen you are on. The default model (`[D]`) is loaded after every Lemonade
 start (not pinned) and is the model OpenCode and DeepSeek Harness start with.
 
-Columns: INST, MODEL, DISK, SIZE, RAM (memory at the chosen context: green fits the iGPU, yellow needs both GPUs,
-red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter on these
+Columns: INST, MODEL, HELPER, DISK, SIZE, RAM (memory at the chosen context: green fits the iGPU, yellow needs both
+GPUs, red does not fit), CONTEXT, SAMP, BENCH, EVAL and PPL. The help panel of each field shows the details. Enter on these
 fields opens a small menu:
 
 | Field | Shows | Enter |
 |---|---|---|
+| HELPER | `✓` = a helper model runs next to it, `-` = the model does its helper jobs itself | choose its main helper, vision, voice and speech-to-text helpers (below) |
 | SAMP | `def` = the maker's sampling, `own` = you changed a value | change temperature, top-p, top-k, min-p, repeat or presence penalty (empty = the maker's value), or reset all; the help shows the maker's value, yours, the one in use and where the recommendation comes from |
 | BENCH | writing speed in tokens/s on the backend in use, `R` ROCm or `V` Vulkan (grey: not measured here) | run the benchmark; choose the backend (default: the fastest measured) |
 | EVAL | the rank; `q` = ranked by a quick eval | run the full or the quick eval |
@@ -181,16 +189,22 @@ The tool downloads each model itself from Hugging Face (resumable; set `HF_TOKEN
 `<disk>/models` and registers it with Lemonade. It picks the smallest set of GPUs that holds the chosen context.
 Models with `ABLITERATED` or `UNCENSORED` in their name (safety refusals removed) are marked.
 
-### Helper model, images, voice and speech to text
+### Helpers, images, voice and speech to text
 
-- **Helper:** a small, fast model (default Qwen3.5-4B, vision, thinking off) that runs next to the main model. It
-  writes titles and summaries in OpenCode and works as a subagent. When it fits next to every chosen main model, it
-  stays loaded (pinned) and the main models share the other slot; otherwise the menu warns that it swaps with the
-  main model. `h` chooses another chat model as the helper.
+- **Helpers, per chat model (HELPER field):** Enter lists its roles: the main helper (titles, summaries and
+  subagent work in OpenCode and DeepSeek Harness), vision (image requests when the model has no vision), voice and
+  speech to text. A role the model has built in is shown as built in. Enter on a role lists only models that run
+  next to it without either being unloaded, best place first: the external GPU, the NPU, then the iGPU's memory.
+  - The default main helper is the model itself: no extra memory and nothing to swap, but the helper jobs wait
+    behind your own requests and are slow on a big model. The recommended helper is Qwen3.5-4B (tested as one:
+    small, fast, vision, thinking off); it is listed right after "this model itself" when it fits.
+  - Clients call the main helper by one fixed name, `user.Helper`. `llm-helper` checks the loaded model every
+    2 seconds, points `user.Helper` at that model's main helper and keeps its helpers loaded (pinned); with no
+    model loaded it uses the default model's helpers.
 - **Images for models without vision:** for each such model the tool registers a Lemonade router,
-  `user.<name>-Vision`, that sends requests with images to a vision model (the helper when it has vision).
-- **Voice and speech to text:** `kokoro-v1` and `Whisper-Large-v3-Turbo`, run by Lemonade itself and loaded when
-  called. Lemonade's MCP server (`/mcp`) makes them, and image generation through ComfyUI, available to OpenCode and
+  `user.<name>-Vision`, that sends requests with images to its vision helper.
+- **Voice and speech to text:** `kokoro-v1` and `Whisper-Large-v3-Turbo` by default (the HELPER menu picks others),
+  run by Lemonade itself in their own slots; `llm-helper` loads the ones of the loaded chat model. Lemonade's MCP server (`/mcp`) makes them, and image generation through ComfyUI, available to OpenCode and
   DeepSeek Harness.
 - **vLLM and NPU models:** with vLLM or the NPU turned on in setup, their models (for example Qwen3.6 FP8 on vLLM,
   Gemma 4 E4B on the NPU) are chosen in the same menu and answer through the same API.
@@ -219,7 +233,7 @@ The shipped results come from a Ryzen AI Max+ 395 with 128 GB; run the eval agai
 context, sampling or backend, or to measure your own machine.
 
 The **quick eval** (`eval --quick`, `t` on the eval screen, or Enter on EVAL) runs the ledger and the first 3 Go
-tasks with a 16,000-token thinking budget and stops after 2 hours (tests not run count 0). Its score is 50 ledger +
+tasks with a 16,384-token thinking budget and stops after 2 hours (tests not run count 0). Its score is 50 ledger +
 50 coding; the rank shows `q`. It is a rougher measure, meant for sorting many models before a full eval.
 
 `b` (or `sudo llm-provision bench`) runs llama-bench once on ROCm and once on Vulkan (4096-token prompt, 128 written
@@ -237,7 +251,7 @@ between the answers ([llama.cpp#27780](https://github.com/ggml-org/llama.cpp/iss
 ## Using the server
 
 - **OpenCode:** `llm-client --url http://<server>:13305` installs OpenCode if needed and writes its configuration
-  for the server's models (the server's default model is OpenCode's default; `--default MODEL` chooses another), the helper agents and Lemonade's MCP server (`~/.config/opencode/`, the old files are
+  for the server's models (the server's default model is OpenCode's default; `--default MODEL` chooses another), the helper agents (they call `user.Helper`, the loaded model's main helper) and Lemonade's MCP server (`~/.config/opencode/`, the old files are
   backed up). Run it again after you change the models.
 - **Any OpenAI-compatible client:** `http://<server>:13305/api/v1` with the key from `sudo llm-provision key`.
 - **DeepSeek Harness** (optional): a coding agent with a web UI at `http://<server>:3080`, using the server's models
@@ -291,7 +305,7 @@ sudo llm-provision models --update [--dry-run]   # download changed model files
 | `/var/log/llm-provisioner.log` | a log of every change the tool made |
 
 Services: `lemond` (Lemonade), `llm-gpu-order` (orders the GPUs at boot for Vulkan and ROCm as `gpu_first` says,
-by default the iGPU first; it waits up to 10 s for every GPU to appear), `llm-helper` (loads the helper pinned and the default model), and
+by default the iGPU first; it waits up to 10 s for every GPU to appear), `llm-helper` (loads the default model, points `user.Helper` at the loaded model's main helper and pins its helpers), and
 when turned on `llm-dsh`, `comfyui`, `llm-provisioner-firewall`, `earlyoom`.
 
 ## Building
@@ -305,3 +319,5 @@ Releases are made by GitHub Actions. `tag.yml` holds the version of the next rel
 request. Each push to a branch runs the checks (go vet, the tests, and a check that no tag with that version
 exists yet). A merge into `main` tags the version, builds every binary with it and publishes them with their
 checksums as a GitHub release.
+
+The GIFs in `docs/images` are recorded with [vhs](https://github.com/charmbracelet/vhs).

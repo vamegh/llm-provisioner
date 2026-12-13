@@ -194,6 +194,12 @@ func main() {
 			o.ConfigFile = strings.TrimPrefix(a, "--config=")
 		}
 	}
+	dry := false
+	for _, a := range args {
+		dry = dry || a == "--dry-run"
+	}
+	config.MigrateIDs(o.ConfigFile, paths.EvalDir, dry) // once: model ids with the publisher
+	config.MigrateLemonadeNames(o.ConfigFile, dry)      // two publishers' builds with one Lemonade name
 	config.Load(o, o.ConfigFile)
 	config.ParseFlags(o, args)
 	config.Validate(o)
@@ -240,10 +246,16 @@ func main() {
 		dsh.Run(e)
 		return
 	}
-	if cmd == "helper-pin" { // internal: the start command of llm-helper.service (after every lemond start)
+	if cmd == "helper-pin" { // internal: load the default model when none is loaded, then the loaded model's helpers (once)
+		e.HW.DetectAll() // GPU memory: which helpers fit
 		if err := models.PinHelper(e); err != nil {
 			sys.Die("%v", err)
 		}
+		return
+	}
+	if cmd == "helper-watch" { // internal: the start command of llm-helper.service (runs while lemond runs)
+		e.HW.DetectAll() // GPU memory: which helpers fit
+		models.HelperWatch(e)
 		return
 	}
 	requireInstalled(o)

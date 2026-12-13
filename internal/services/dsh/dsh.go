@@ -191,7 +191,7 @@ func Install(e *env.Env) {
 			fmt.Printf("  The sign-in link (with its login token) is printed by the service: journalctl -u llm-dsh | grep 'dsh web'\n")
 		}
 	}
-	fmt.Printf("  Helper as dsh subagent: in the dsh web UI open Plugins -> Subagent and allow the lemonade route of the helper model.\n")
+	fmt.Printf("  Helper as dsh subagent: in the dsh web UI open Plugins -> Subagent and allow the lemonade route user.Helper (it follows the loaded model's helper).\n")
 }
 
 // writeUnit writes the systemd service. It starts `llm-provision dsh-run`, which looks up the LAN address at every

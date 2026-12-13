@@ -103,7 +103,8 @@ type Model struct {
 	Options      ModelOptions      `json:"options" yaml:"options,omitempty"`                               // recommended Lemonade load options (ctx = recommended context)
 	DGPU         *ModelOptions     `json:"dgpu,omitempty" yaml:"dgpu,omitempty"`                           // overrides when the external GPU is present
 	Abilities    []string          `json:"abilities,omitempty" yaml:"abilities,omitempty"`                 // what the model does natively (vision, tts, stt, image, tools); vision is also implied by mmproj
-	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                       // the small helper model (OpenCode / dsh subagent, titles, summaries)
+	Helper       bool              `json:"helper,omitempty" yaml:"helper,omitempty"`                       // the recommended helper (tested as one): listed first after "this model itself" in the HELPER menu
+	Helpers      *HelperSet        `json:"helpers,omitempty" yaml:"helpers,omitempty"`                     // a chat model's helpers (models menu, HELPER); missing = the defaults
 	Default      bool              `json:"default,omitempty" yaml:"default,omitempty"`                     // the default chat model: loaded after every Lemonade start, the one OpenCode and dsh start with
 	Pull         string            `json:"pull,omitempty" yaml:"pull,omitempty"`                           // Lemonade registry name: Lemonade downloads and runs it itself (speech, vLLM and NPU models)
 	Recipe       string            `json:"recipe,omitempty" yaml:"recipe,omitempty"`                       // for pull models: the Lemonade backend: vllm (setup: vLLM), flm (setup: NPU), whispercpp, kokoro
@@ -112,6 +113,49 @@ type Model struct {
 	Eval         *EvalResult       `json:"eval,omitempty" yaml:"eval,omitempty"`                           // result of llm-provision eval; the rank is calculated from it
 	Perplexity   *PerplexityResult `json:"perplexity,omitempty" yaml:"perplexity,omitempty"`               // result of llm-provision perplexity (information, not in the rank)
 }
+
+// HelperSet are the helpers of one chat model. Empty = the default: main = the model itself, vision = the smallest
+// vision model that runs next to it, voice / speech to text = the installed ones. "none" = no helper for that role,
+// "self" (main only) = the model itself, else the id of a catalog model.
+type HelperSet struct {
+	Main   string `json:"main,omitempty" yaml:"main,omitempty"`     // titles, summaries, subagent work (a chat model)
+	Vision string `json:"vision,omitempty" yaml:"vision,omitempty"` // image requests when the model has no vision (a chat model with vision)
+	Voice  string `json:"voice,omitempty" yaml:"voice,omitempty"`   // text to speech (a tts model)
+	STT    string `json:"stt,omitempty" yaml:"stt,omitempty"`       // speech to text (an stt model)
+}
+
+// Role is one field of the set by name: main, vision, voice or stt.
+func (h *HelperSet) Role(role string) string {
+	if h == nil {
+		return ""
+	}
+	return map[string]string{"main": h.Main, "vision": h.Vision, "voice": h.Voice, "stt": h.STT}[role]
+}
+
+// SetRole changes one field; an empty set afterwards is nil (nothing written to the config file).
+func SetRole(h *HelperSet, role, v string) *HelperSet {
+	n := HelperSet{}
+	if h != nil {
+		n = *h
+	}
+	switch role {
+	case "main":
+		n.Main = v
+	case "vision":
+		n.Vision = v
+	case "voice":
+		n.Voice = v
+	case "stt":
+		n.STT = v
+	}
+	if n == (HelperSet{}) {
+		return nil
+	}
+	return &n
+}
+
+// HelperRoleType is the model type each role takes.
+var HelperRoleType = map[string]string{"main": "chat", "vision": "chat", "voice": "tts", "stt": "stt"}
 
 // PullRecipes are the Lemonade backends a pull model can name.
 var PullRecipes = []string{"vllm", "flm", "whispercpp", "kokoro"}
@@ -188,7 +232,7 @@ func LoadCatalog(o *Options) {
 			sys.Die("%s: model %q is marked helper but its type is %s (a helper is a chat model)", o.ConfigFile, m.ID, m.Type)
 		}
 		if m.Helper && helper != "" {
-			sys.Die("%s: models %q and %q are both marked helper (only one can be)", o.ConfigFile, helper, m.ID)
+			sys.Die("%s: models %q and %q are both marked helper, the recommended helper (only one can be)", o.ConfigFile, helper, m.ID)
 		}
 		if m.Helper {
 			helper = m.ID
@@ -204,6 +248,33 @@ func LoadCatalog(o *Options) {
 		}
 		seen[m.ID] = true
 		o.Catalog = append(o.Catalog, m)
+	}
+	types := map[string]string{}
+	for _, m := range o.Catalog {
+		types[m.ID] = m.Type
+		if types[m.ID] == "" {
+			types[m.ID] = "chat"
+		}
+	}
+	for _, m := range o.Catalog {
+		if m.Helpers == nil {
+			continue
+		}
+		if m.Type != "" && m.Type != "chat" {
+			sys.Die("%s: model %q has helpers but its type is %s (only chat models have helpers)", o.ConfigFile, m.ID, m.Type)
+		}
+		for _, role := range []string{"main", "vision", "voice", "stt"} {
+			v := m.Helpers.Role(role)
+			switch {
+			case v == "" || v == "none" || (v == "self" && role == "main"):
+			case types[v] == "":
+				sys.Die("%s: model %q: helpers.%s is %q, which is not in model_catalog (use a model id, none%s)", o.ConfigFile, m.ID, role, v, map[bool]string{true: " or self", false: ""}[role == "main"])
+			case types[v] != HelperRoleType[role]:
+				sys.Die("%s: model %q: helpers.%s is %q, a %s model (it takes a %s model)", o.ConfigFile, m.ID, role, v, types[v], HelperRoleType[role])
+			case v == m.ID:
+				sys.Die("%s: model %q: helpers.%s names the model itself (use self for main)", o.ConfigFile, m.ID, role)
+			}
+		}
 	}
 	RankByEval(o.ModelCatalog)
 	RankByEval(o.Catalog)
