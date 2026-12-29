@@ -27,3 +27,13 @@
 ## 6. Keep a log
 - Record decisions and changes of plan in `PLAN.md` (short dated lines) so a new session can continue from the files alone.
 - Keep answers short and plain.
+
+## 7. Delegate cheap work to the helper model
+- The `helper` subagent runs the server's agent helper (`user.Agent`, a model chosen for subagent work; by default the same model as the main helper, `user.Helper`, which keeps chat titles and summaries). Delegate mechanical, high-volume tasks to it: searching and reading files, exploring directories, summarizing files or logs, formatting, boilerplate, simple single-file edits, quick lookups.
+- The `explore` subagent also runs on the agent helper; use it for codebase searches.
+- Keep for the main model: complex reasoning, planning, architecture and multi-step refactors.
+- When delegating, give the helper a focused task and check its result yourself if it matters.
+
+## 8. Images and videos
+- ComfyUI models: the `images` MCP server (`list_models`, `generate_image`, `generate_video`). It returns the file URL and the path on the server.
+- Lemonade's own image models: Lemonade's MCP server (`lemonade`).

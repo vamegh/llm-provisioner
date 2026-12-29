@@ -186,15 +186,6 @@ func (t *tailBuf) String() string {
 	return strings.Join(l, "\n")
 }
 
-func RunAsBuilder(env []string, name string, args ...string) error {
-	if u := BuilderUser(); u != "" {
-		a := append([]string{"-u", u, "--", "env"}, env...)
-		a = append(a, name)
-		return Run("runuser", append(a, args...)...)
-	}
-	return RunEnv(env, name, args...)
-}
-
 func Confirm(q string) bool {
 	if runMode.yes || runMode.dryRun {
 		return true
@@ -270,8 +261,8 @@ func WriteFile(path, content string, mode os.FileMode, owner string) bool {
 	return true
 }
 
-// KeepBackups is how many backups of a file the tool keeps (the newest).
-const KeepBackups = 5
+// KeepBackups is how many backups of a file the tool keeps (the newest): the rollback_history setting (main sets it).
+var KeepBackups = 5
 
 // Backup copies a file to <file>.bak-llmprov-<time> before the tool changes it, records the copy in the state
 // file and deletes the older copies beyond KeepBackups. Copies of that name that are not recorded yet (made by
@@ -458,9 +449,6 @@ func StateSet(k, v string) {
 	d.Values[k] = v
 	writeState(d)
 }
-
-// StateExists reports whether the tool has written its state file on this machine.
-func StateExists() bool { return FileExists(StatePath) }
 
 // StateApplied returns the settings of the last successful run (JSON), or nil.
 func StateApplied() []byte { return readState().Applied }

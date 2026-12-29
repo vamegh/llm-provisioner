@@ -119,7 +119,17 @@ func PerplexityKinds(test string) []string {
 func RunPerplexity(e *env.Env, ids []string, test string) {
 	kinds := PerplexityKinds(test)
 	sys.Step("llama-perplexity (llama.cpp): %s, information only (not in the rank)", strings.Join(kinds, " + "))
-	list := pickModels(e, ids)
+	var list []config.Model
+	for _, m := range pickModels(e, ids) {
+		if m.IsRow() { // the same files as its base: the base's scores are its scores
+			sys.Info("[%s] skipped: it runs the files of %s (perplexity measures the files)", m.ID, m.Base)
+			continue
+		}
+		list = append(list, m)
+	}
+	if len(list) == 0 {
+		sys.Die("no model to measure (engine rows have the scores of their base)")
+	}
 	bin := paths.LlamaLink + "/llama-perplexity"
 	fmt.Printf("  Models: %s\n  %s, %d tasks each test.\n", strings.Join(idsOf(list), ", "), bin, PerplexityTasks)
 	if e.O.DryRun {
@@ -145,9 +155,16 @@ func RunPerplexity(e *env.Env, ids []string, test string) {
 	}()
 	for i, m := range list {
 		_ = os.WriteFile(paths.EvalProgress, []byte(fmt.Sprintf("%d\n%d of %d: %s, llama-perplexity (since %s)\n", os.Getpid(), i+1, len(list), m.ID, time.Now().Format("15:04"))), 0644)
+		models.WaitHelperIdle() // llm-helper may be loading models right now
 		gguf := models.MainFile(m)
 		if gguf == "" {
 			sys.Warn("[%s] model file unknown: skipped", m.ID)
+			continue
+		}
+		if arch := models.Arch(gguf); arch == "qwen4exp" { // known to abort: skip it up front, with the reason
+			why := "the " + arch + " architecture (PLE n-gram embeddings) does not support the tasks' shared tokens: llama-perplexity aborts (ggml-org/llama.cpp#27780, closed without a fix)"
+			sys.Warn("[%s] skipped: %s", m.ID, why)
+			config.SavePerplexity(e.O, m.ID, config.PerplexityResult{Date: time.Now().Format("2006-01-02"), Notes: "hellaswag: " + why + "\nwinogrande: " + why})
 			continue
 		}
 		o := models.Opts(e, m)

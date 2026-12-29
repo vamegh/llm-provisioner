@@ -262,17 +262,23 @@ var quantRe = regexp.MustCompile(`(?i)((?:UD-)?(?:IQ|Q)\d(?:_[A-Z0-9]+)*|BF16|F1
 var folderRe = regexp.MustCompile(`(?i)(IQ|Q)\d|BF16|F16`)
 
 // notModelDirRe names folders that hold patches or draft models, not builds of the model.
-var notModelDirRe = regexp.MustCompile(`(?i)patch|draft|spec|mtp`)
+var notModelDirRe = regexp.MustCompile(`(?i)patch|draft|spec|mtp|ngram`)
 
 // buildOf names the build a model file belongs to ("" = not a build): the quantization at the top of the repo
 // (UD-Q4_K_XL), the first folder named after a quantization (Q8_0), the path to a quantization folder inside
 // another folder (unsloth/UD-Q4_K_XL), or the folder plus the quantization in the file name when the folder
 // itself is not named after one (ISTA-DASLab/IQ2_S). Vision files are not builds.
+// draftFileRe: a speculative-decoding draft next to the builds (DFlash, EAGLE, MTP, a "draft" file).
+var draftFileRe = regexp.MustCompile(`(?i)^(dflash|eagle\d*|mtp|draft)[-_]|[-_](dflash|draft)[-_.]`)
+
 func buildOf(p string) string {
 	if !strings.HasSuffix(p, ".gguf") || strings.Contains(strings.ToLower(p), "mmproj") {
 		return ""
 	}
 	dir, file := path.Split(p)
+	if draftFileRe.MatchString(file) { // a draft model at the top of the repo (dflash-<model>-Q8_0.gguf): not a build
+		return ""
+	}
 	dir = strings.TrimSuffix(dir, "/")
 	if dir == "" {
 		if m := quantRe.FindStringSubmatch(file); m != nil {
@@ -481,6 +487,9 @@ func newModel(e *env.Env, repo, variant, mmproj string, sizeGB float64, meta map
 		Rank:        "",
 		Notes:       "Added by the update check; not tested on this machine. " + kvMissingNote + " " + eval,
 	}
+	if d := repoDate(updated); d != "" { // how fresh the build is: the repo's last change on Hugging Face
+		m.Notes = "Hugging Face repo updated " + d + ". " + m.Notes
+	}
 	if arch != "" {
 		if c, ok := meta[arch+".context_length"].(float64); ok {
 			m.NativeCtx = int(c)
@@ -495,6 +504,23 @@ func newModel(e *env.Env, repo, variant, mmproj string, sizeGB float64, meta map
 		m.Notes += " The file has no sampling settings: read them from the model card."
 	}
 	return m
+}
+
+// repoDate is the day of a Hugging Face lastModified time (RFC 3339, or already a day); "" when empty or unreadable.
+func repoDate(updated string) string {
+	updated = strings.TrimSpace(updated)
+	if t, err := time.Parse(time.RFC3339, updated); err == nil {
+		return t.UTC().Format("2006-01-02")
+	}
+	if t, err := time.Parse("2006-01-02", updated); err == nil {
+		return t.Format("2006-01-02")
+	}
+	if len(updated) >= 10 {
+		if t, err := time.Parse("2006-01-02", updated[:10]); err == nil {
+			return t.Format("2006-01-02")
+		}
+	}
+	return ""
 }
 
 // FindCandidates searches the trusted publishers for models that are not in the catalog and fit this machine.
@@ -535,7 +561,7 @@ func FindCandidates(e *env.Env) ([]Candidate, error) {
 		if err != nil {
 			continue
 		}
-		v, size, ok := pickVariant(variants(files), maxGB)
+		v, size, ok := pickVariant(completeVariants(files), maxGB) // a split build with a part elsewhere: the Update menu offers it (splitbuilds.go)
 		if !ok {
 			continue
 		}
@@ -622,8 +648,8 @@ func ChangedModels(e *env.Env) (_ []Changed, warn string) {
 		if err != nil {
 			continue
 		}
-		if pulled(m) {
-			continue // pulledUpdates
+		if pulled(m) || m.IsRow() {
+			continue // pulledUpdates; an engine row has its base's files
 		}
 		mm := m
 		mm.Disk = d

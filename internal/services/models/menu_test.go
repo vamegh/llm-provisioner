@@ -170,8 +170,8 @@ func TestMenuRefusesWhatApplyWouldSkip(t *testing.T) {
 func TestMenuFieldsAndHelp(t *testing.T) {
 	m := testMenu(t, false)
 	m.goTo(t, "unsloth-glm53-flash")
-	want := map[colID]string{colInst: "Install:", colModel: "Family:", colDisk: "Disk:", colSize: "Size:", colRAM: "KV cache",
-		colSpeed: "llama-bench", colCtx: "iGPU maximum", colSamp: "SAMPLING", colRank: "llm-provision eval", colPPL: "llama-perplexity"}
+	want := map[colID]string{colInst: "Install:", colModel: "Family:", colBackend: "what runs the model", colSlots: "full context", colDisk: "Disk:", colSize: "Size:", colRAM: "KV cache",
+		colSpeed: "measures over the API", colCtx: "iGPU maximum", colSamp: "SAMPLING", colRank: "llm-provision eval", colPPL: "llama-perplexity"}
 	for c := colInst; c < nCols; c++ {
 		if m.col != c {
 			t.Fatalf("column %d, want %d", m.col, c)
@@ -240,7 +240,7 @@ func TestMenuFoldSearchFilter(t *testing.T) {
 	typeKeys(m, "deepseek")
 	m.Update(key("enter"))
 	got := ids()
-	if len(got) != 5 {
+	if len(got) != 9 { // 5 GGUF builds, 4 DS4 engine models
 		t.Fatalf("search deepseek: %v", got)
 	}
 	if it := m.items[m.cur]; it.kind != itModel {
@@ -399,7 +399,7 @@ func TestMenuFormatGroups(t *testing.T) {
 			groups = append(groups, it.format)
 		}
 	}
-	if strings.Join(groups, ",") != "gguf,vllm" {
+	if strings.Join(groups, ",") != "gguf,vllm,engine" {
 		t.Fatalf("Qwen groups %v", groups)
 	}
 	if !strings.Contains(screen(m), "▼ vLLM (2)") {
@@ -425,5 +425,16 @@ func TestIsAblWithPublisher(t *testing.T) {
 	}
 	if isAbl(config.Model{ID: "unsloth-table-x", LemonadeName: "X"}) {
 		t.Fatal("a name with abl inside a word is not abliterated")
+	}
+}
+
+func TestRefusalKind(t *testing.T) {
+	for id, want := range map[string]string{
+		"huihui-ai-abl-x": "abl", "abl-x": "abl", "x-abliterated-q4": "abl", "dreamfast-qwen3-4b-heretic": "abl",
+		"atomicchat-qwen4-35b-a3b-uncensored-q4_k_m": "unc", "x-decensored": "unc", "unsloth-table-x": "",
+	} {
+		if got := refusalKind(config.Model{ID: id, LemonadeName: "X"}); got != want {
+			t.Errorf("%s: %q, want %q", id, got, want)
+		}
 	}
 }

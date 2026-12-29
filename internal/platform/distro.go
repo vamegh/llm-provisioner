@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"llm-provisioner/internal/config"
 	"llm-provisioner/internal/hw"
+	"llm-provisioner/internal/rollback"
 	"llm-provisioner/internal/sys"
 	"os"
 	"os/exec"
@@ -436,6 +437,9 @@ func (d Debian) InstallLemonade() (changed bool) {
 		return
 	}
 	sys.Info("installing Lemonade %s (installed: %s)", tag, sys.OrNone(inst))
+	if inst != "" && !d.O.DryRun {
+		rollback.KeepInstalled(inst, d.O.RollbackHistory) // so llm-provision rollback can go back to it
+	}
 	f := "/var/tmp/" + name
 	sum, err := sys.Download(url, f, nil)
 	if err != nil {
@@ -452,6 +456,7 @@ func (d Debian) InstallLemonade() (changed bool) {
 		sys.Die("installing %s failed", name)
 	}
 	if !d.O.DryRun {
+		rollback.SaveLemonade(tag, f, d.O.RollbackHistory) // the new version too: a later rollback can return to it
 		os.Remove(f)
 	}
 	changed = true
@@ -484,7 +489,7 @@ func (d Debian) RebootNeeded() bool {
 
 func (d Debian) RebuildInitramfs() { sys.Must("update-initramfs", "-u", "-k", "all") }
 func (d Debian) LlamaCppAlt() (llamaServer string) {
-	sys.Die("--llamacpp aur/system does not exist on Debian (trixie has no current llama.cpp package); use the default 'source'")
+	sys.Die("llamacpp: aur/system does not exist on Debian (trixie has no current llama.cpp package); use the default 'source'")
 	return
 }
 func (d Debian) ZramSetup() {
@@ -572,6 +577,12 @@ func (c CachyOS) InstallROCm() (rebuildLlama bool) {
 }
 func (c CachyOS) InstallLemonade() (changed bool) {
 	sys.Step("Lemonade server (Arch extra)")
+	if inst := strings.Fields(sys.Out("pacman", "-Q", "lemonade-server")); len(inst) == 2 && !c.O.DryRun {
+		// pacman keeps the packages it installed in its cache: keep the installed one for llm-provision rollback
+		if m, _ := filepath.Glob("/var/cache/pacman/pkg/lemonade-server-" + inst[1] + "-*.pkg.tar.*"); len(m) > 0 {
+			rollback.SaveLemonade(inst[1], m[0], c.O.RollbackHistory)
+		}
+	}
 	c.PkgInstall("lemonade-server")
 	changed = true
 	return
@@ -596,7 +607,7 @@ func (c CachyOS) LlamaCppAlt() (llamaServer string) {
 	case "aur":
 		u := sys.BuilderUser()
 		if u == "" {
-			sys.Die("--llamacpp aur needs to run through sudo from a normal user (AUR packages must not be built as root)")
+			sys.Die("llamacpp: aur needs to run through sudo from a normal user (AUR packages must not be built as root)")
 		}
 		helper := ""
 		for _, h := range []string{"paru", "yay"} {
@@ -606,7 +617,7 @@ func (c CachyOS) LlamaCppAlt() (llamaServer string) {
 			}
 		}
 		if helper == "" {
-			sys.Die("no AUR helper (paru/yay) found; install one or use --llamacpp source")
+			sys.Die("no AUR helper (paru/yay) found; install one or set llamacpp: source")
 		}
 		sys.Warn("AUR llama.cpp-gfx1151 builds for gfx1151 only (no external GPU kernels) and moves at the maintainer's pace.")
 		sys.Must("runuser", "-u", u, "--", helper, "-S", "--needed", "--noconfirm", "llama.cpp-gfx1151")

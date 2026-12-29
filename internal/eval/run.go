@@ -242,6 +242,7 @@ func Run(e *env.Env, ids []string, quick bool) {
 	for i, m := range list {
 		progress = func(step string) {
 			_ = os.WriteFile(paths.EvalProgress, []byte(fmt.Sprintf("%d\n%d of %d: %s, %s (since %s)\n", os.Getpid(), i+1, len(list), m.ID, step, time.Now().Format("15:04"))), 0644)
+			models.WaitHelperIdle() // llm-helper may be loading models right now
 		}
 		t0 := time.Now()
 		r := runOne(e, m, tasks, doc, key, pdoc, pkey, quick)

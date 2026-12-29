@@ -37,7 +37,7 @@ func (m *menu) screenKeys() (string, []keyHint) {
 			{"n", "none", "untick all"}}
 		switch m.job {
 		case jobEval:
-			l = append(l, keyHint{"t", "full/quick", "switch between the full and the quick eval"})
+			l = append(l, keyHint{"t", "which eval", "cycle full eval, quick eval, helper bench"})
 		case jobPPL:
 			l = append(l, keyHint{"t", "which test", "HellaSwag, WinoGrande or both"})
 		}
@@ -68,7 +68,8 @@ func (m *menu) screenKeys() (string, []keyHint) {
 		{"c", "context", "choose the context size"},
 		{"e", "eval", "the eval screen (ranking) for several models"},
 		{"p", "perplexity", "the perplexity screen for several models"},
-		{"b", "bench", "the benchmark screen (ROCm against Vulkan) for several models"},
+		{"b", "bench", "the benchmark screen for several models: speed per backend, engine or GPU (image and video too)"},
+		{"i", "image GPU", "move ComfyUI (image and video models) to the other GPU at once (restarts ComfyUI)"},
 		{"u", "update", "the Update menu: update installed models, find new ones on Hugging Face, the publisher safe list"},
 		{"a", "apply", "show every pending change, then do them"},
 		{"r", "reserve", "edit the space kept free on each disk"},

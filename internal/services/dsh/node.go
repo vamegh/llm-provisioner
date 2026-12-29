@@ -122,8 +122,8 @@ func nodeArch() string {
 	return "x64"
 }
 
-// pickNode chooses the newest Node 24 release that meets the engines range (the user chose Node 24), else the newest
-// LTS release that meets it.
+// pickNode chooses the newest Node 24 release that meets the engines range (Node 24 is the preferred line), else
+// the newest LTS release that meets it.
 func pickNode(list []nodeRelease, engines string) (string, error) {
 	var best, bestLTS string
 	var bv, blv semver
@@ -241,9 +241,9 @@ func ensureNode(e *env.Env, engines string) error {
 	return nil
 }
 
-// pruneOld removes old versions matching glob, keeping keep_builds of them besides the active one.
+// pruneOld removes old versions matching glob, keeping rollback_history of them besides the active one.
 func pruneOld(e *env.Env, glob, link string) {
-	if e.O.KeepBuilds < 1 || e.O.DryRun {
+	if e.O.RollbackHistory < 1 || e.O.DryRun {
 		return
 	}
 	active, _ := filepath.EvalSymlinks(link)
@@ -259,7 +259,7 @@ func pruneOld(e *env.Env, glob, link string) {
 			old = append(old, d)
 		}
 	}
-	for len(old) > e.O.KeepBuilds {
+	for len(old) > e.O.RollbackHistory {
 		sys.Info("removing old version %s", old[0])
 		_ = sys.Run("rm", "-rf", old[0])
 		old = old[1:]

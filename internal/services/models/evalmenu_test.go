@@ -42,7 +42,7 @@ func TestMenuHelperField(t *testing.T) {
 		t.Fatalf("HELPER help:\n%s", s)
 	}
 	m.Update(key("enter"))
-	if m.md != mdAct || len(m.acts) != 4 || !strings.Contains(m.acts[0].label, "this model itself") {
+	if m.md != mdAct || len(m.acts) != 5 || !strings.Contains(m.acts[0].label, "this model itself") || !strings.HasPrefix(m.acts[1].label, "Agent helper") {
 		t.Fatalf("roles: md %v acts %+v", m.md, m.acts)
 	}
 	m.Update(key("enter")) // main helper

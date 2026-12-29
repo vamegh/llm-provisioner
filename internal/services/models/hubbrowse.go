@@ -351,14 +351,13 @@ func sortHubBy(l []hubModel, newest bool) {
 
 // hubPublisher is one account in the publishers view.
 type hubPublisher struct {
-	Name             string
-	Models           int // models of the kind in the list
-	Downloads        int
-	Official         int // of them, models it made itself
-	Safe             bool
-	Info             *pubInfo // fetched when shown
-	InfoErr          string
-	infoTried, local bool
+	Name      string
+	Models    int // models of the kind in the list
+	Downloads int
+	Official  int // of them, models it made itself
+	Safe      bool
+	Info      *pubInfo // fetched when shown
+	InfoErr   string
 }
 
 // hubPublishers groups a list by account: the 100 with the most downloads.
@@ -458,6 +457,7 @@ type hubDetail struct {
 	Created string
 	Tags    []string
 	files   []hfFile
+	split   map[string]splitTable // the builds completed by a file of another folder (splitbuilds.go)
 }
 
 // hubDetails reads a model's repo: its files (the builds), the model card and the start of the README.
@@ -472,6 +472,13 @@ func hubDetails(e *env.Env, kind string, m hubModel) (*hubDetail, error) {
 	switch kind {
 	case "gguf":
 		g := variants(files)
+		d.split = map[string]splitTable{}
+		for b := range incompleteBuilds(files) { // listed once per file that completes it (splitbuilds.go)
+			delete(g, b)
+		}
+		for _, x := range splitTables(files, variants(files)) {
+			g[x.label], d.split[x.label] = x.sizeGB, x
+		}
 		def, _, _ := pickVariant(g, limit)
 		var names []string
 		for k := range g {
@@ -581,6 +588,16 @@ func hubAdd(e *env.Env, kind string, d *hubDetail, b hubBuild, taken map[string]
 	}
 	switch kind {
 	case "gguf":
+		if x, ok := d.split[b.Name]; ok { // a split build completed by a file of another folder
+			meta, err := headerMeta(m.ID, x.first)
+			if err != nil {
+				meta = map[string]any{}
+			}
+			info, _ := repoInfo(m.ID)
+			nm := newModel(e, m.ID, b.Name, "", b.SizeGB, meta, m.Updated, info.evalText(), taken)
+			nm.Description = desc(b.Name)
+			return splitModel(nm, m.ID, x, visionFile(d.files)), nil
+		}
 		var first string
 		for _, f := range d.files {
 			if f.Type == "file" && strings.HasSuffix(f.Path, ".gguf") && !strings.Contains(strings.ToLower(f.Path), "mmproj") && (buildOf(f.Path) == b.Name || strings.HasPrefix(f.Path, b.Name+"/") || strings.Contains(f.Path, b.Name)) && (first == "" || f.Path < first) {

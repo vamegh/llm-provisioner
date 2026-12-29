@@ -1,30 +1,16 @@
 # Known issues
 
-## Builds whose second file is stored in another folder are listed incomplete
+## llama-perplexity cannot test Qwen4 and Qwen3.8-Flash-Next models
 
-Some repos split a build into two files and keep the second file once, in its own folder, for every build. For
-example, the ISTA-DASLab builds of Qwen4-35B-A3B (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`, and the copies in
-`huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF`) are named `...-00001-of-00002.gguf`; file 2 is a shared n-gram
-table in `ngram/` (41 GB at BF16 or 21.8 GB at Q8_0), which their README says to link next to the model.
-
-- The Update menu lists such a build at the size of its first file only (13 to 17 GB instead of 34 to 58 GB) and
-  downloads only that file, so the model does not load.
-- In `ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF` itself, the two `ngram/` files are listed as builds.
-
-Workaround: do not add these builds; use a build that has both of its files in one folder (for example the
-`unsloth/` builds of the same repos).
-
-## llama-perplexity fails on Qwen4 and Qwen3.8-Flash-Next models
-
-`llm-provision perplexity` (HellaSwag and WinoGrande) aborts on every model with the `qwen4exp` architecture
-(Qwen4-35B-A3B, Qwen3.8-Flash-Next): llama.cpp stops with
+llama.cpp's llama-perplexity (HellaSwag and WinoGrande) aborts on every model with the `qwen4exp` architecture
+(Qwen4-35B-A3B, Qwen3.8-Flash-Next) with
 `GGML_ASSERT(... "PLE n-gram embeddings do not support tokens shared by multiple sequences")`. The tests send the
-shared start of a question once for all its answers, and this architecture cannot look up its n-gram embeddings
-for a token shared by several sequences. This is a llama.cpp limitation, not specific to a GPU; it is reported in
+shared start of a question once for all its answers, and this architecture cannot look up its n-gram embeddings for
+a token shared by several sequences. It is a llama.cpp limitation on every GPU, reported in
 [ggml-org/llama.cpp#27780](https://github.com/ggml-org/llama.cpp/issues/27780) (closed without a fix).
 
-The tool saves the reason with the result: the PPL column shows `failed` and its help shows why. The eval (the
-ranking) and the benchmark are not affected.
+`llm-provision perplexity` skips these models (it reads the architecture from the GGUF header) and saves the
+reason: PPL shows `failed` and its help says why. The eval and the benchmark are not affected.
 
 ## Hy4-Flash Maya-L does not load on current llama.cpp
 
@@ -33,16 +19,66 @@ file has no weight scale, which newer builds require. Upstream:
 [ggml-org/llama.cpp#33297](https://github.com/ggml-org/llama.cpp/issues/33297) (open). Its eval result is therefore
 incomplete and it has no rank.
 
-## Models added before the KV figure: unknown memory for some architectures
+## Unknown KV memory for some architectures
 
-Models added by the Update menu get `kv_gib_per_100k` from their GGUF header, and installed ones get it from their
-file at the first start of this version. The estimate does not cover caches with an indexer or compressed layers
-(DeepSeek-V4 `deepseek4`, GLM-5.3 `glm5-next`) or a sliding window without its layer pattern. Such a model keeps a
-fixed memory figure; the menu warns when its context is set above the recommended one, because the memory there is
-unknown.
+The memory per context (`kv_gib_per_100k`) of a model added by the Update menu comes from its GGUF header. The
+estimate does not cover caches with an indexer or compressed layers (DeepSeek-V4 `deepseek4`, GLM-5.3 `glm5-next`)
+or a sliding window without its layer pattern. Such a model keeps a fixed memory figure; the menu warns when its
+context is set above the recommended one, because the memory there is unknown.
 
-## dsh sessions started before the rename
+## Loom runs on the iGPU only
 
-Model names changed to `user.<id>` in this version. A dsh session started earlier keeps the old name in its log,
-which Lemonade no longer has (dsh: `UNKNOWN_MODEL`). Pick a model in the session's model picker, or start a new
+Lemonade 2026.52 starts Loom on the first GPU for every Loom model, and has no device option for it. With an
+external GPU that is the external GPU, where the Qwen4 Loom packages have no RDNA4 kernels and the LFM2.5 package
+needs more than 16 GB. While Loom is ticked and an external GPU is connected, setup therefore writes
+`HAL_AMD_GPU_ASSIGNMENT` (the iGPU) into `/etc/default/lemond`, so every Loom model runs on the iGPU. This stays
+until Lemonade releases its own device choice for Loom
+([lemonade-sdk/lemonade#4548](https://github.com/lemonade-sdk/lemonade/issues/4548)). A Loom model's context is set
+by its package: Loom takes no context size.
+
+## Gufo and the container engines run on the iGPU only
+
+Gufo has kernels for the iGPU (gfx1151) only, and Lemonade runs its container engines (Halogen, DS4, ROCm FPX, the
+llama.cpp forks) on the iGPU only. An engine row therefore needs the model to fit the iGPU alone, and the GPU choice
+under BENCH shows the iGPU only. With the external GPU connected:
+
+- `nathanw` and `rocmfpx` cannot load Qwen4 models: the images Lemonade 2026.52 pins are older than Qwen4 support
+  (`unknown pre-tokenizer type: 'qwen4'`). Older model families load.
+- `halobox` finds no GPU in its container ("no ROCm-capable device").
+
+## Strata with the external GPU connected
+
+Lemonade picks the discrete GPU for Strata: it installs Strata's RX 9070 build and sizes Strata's models for that
+card's 16 GB, so it lists no Strata model while the external GPU is connected (Qwen3.6-35B-A3B needs 32 GB,
+Qwen3.8-Flash-Next 48 GB). Without the external GPU Strata gets its Strix Halo build and the iGPU's memory.
+
+Strata cannot use the catalog's Flash-Next files: Lemonade refuses a split GGUF registered for Strata, so its
+models are downloaded again into Lemonade's cache. The first load prepares a pack there and, for Flash-Next,
+downloads a 5.2 GB draft model.
+
+## TheNoise runs one build for all its models
+
+Lemonade installs one TheNoise build (with the external GPU connected, the build for that GPU, which has no iGPU
+kernels), and TheNoise has no build with kernels for both GPUs. All TheNoise models therefore share one GPU: setting
+one model's GPU sets them all, and the tool downloads TheNoise's gfx1151 build for the iGPU. On automatic they run on
+the iGPU while a TheNoise model that fits only there (Krea 2, LTX 2.5) is installed. If you set the TheNoise models
+to the external GPU, the ones that need more than its memory cannot run. The Wan 2.2 TheNoise model runs out of
+memory on a 16 GB external GPU; the ComfyUI Wan 2.2 model fits there.
+
+## ComfyUI runs on one GPU at a time
+
+ComfyUI holds one GPU per process. When a model set to the other GPU is asked for (through the image MCP server or
+the bench), ComfyUI restarts on that GPU after its running jobs: a few seconds, and jobs for the first GPU wait for
+the next move back.
+
+## Engine speeds without token counts
+
+Lemonade adds token counts for llama.cpp, Gufo and Loom; other engines, such as Strata, pass on what their server
+sends. An answer without counts is measured from the clock, the prompt's size and the text chunks, so its writing
+speed reads low when a chunk holds several drafted tokens. The result's notes say so.
+
+## dsh sessions from before v0.5
+
+Model names became `user.<id>` in v0.5.0. A dsh session started with an older version keeps the old name in its
+log, which Lemonade no longer has (dsh: `UNKNOWN_MODEL`). Pick a model in the session's model picker, or start a new
 session (new sessions start with `user.Default`).

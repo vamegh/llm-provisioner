@@ -163,7 +163,7 @@ func sshUsers(e *env.Env) []string {
 		}
 	}
 	if len(u) == 0 {
-		sys.Die("--ssh-harden needs at least one allowed user: run setup with sudo from your own account, or add users in setup (Hardening)")
+		sys.Die("ssh_harden needs at least one allowed user: run setup with sudo from your own account, or add users in setup (Hardening)")
 	}
 	return u
 }
@@ -338,12 +338,15 @@ table inet %s {
 `, strings.Join(ports, " "), cidrs, paths.FWTable, paths.FWTable, paths.FWTable, cidrs, strings.Join(ports, ", "))
 }
 
-// openPorts is the TCP port list of the firewall: the ssh ports, the Lemonade API when it listens on the LAN, and the
-// dsh web UI when dsh is enabled.
+// openPorts is the TCP port list of the firewall: the ssh ports, the Lemonade API when it listens on the LAN (and the
+// image MCP server of ComfyUI, which listens where Lemonade does), and the dsh web UI when dsh is enabled.
 func openPorts(e *env.Env, ssh []string) []string {
 	ports := append([]string(nil), ssh...)
 	if e.O.Listen == "lan" {
 		ports = append(ports, strconv.Itoa(e.O.Port))
+		if e.O.ComfyUI {
+			ports = append(ports, strconv.Itoa(e.O.ImageMCPPort))
+		}
 	}
 	if e.O.DSH { // the dsh web UI listens on the LAN address
 		ports = append(ports, strconv.Itoa(e.O.DSHPort))
@@ -376,7 +379,7 @@ func firewallApply(e *env.Env) {
 				sys.Warn("(dry-run) the real run would STOP here: an ssh session is connected from %s, outside %s. Add its network to lan_cidr in %s.", peer, cidrs, e.O.ConfigFile)
 				continue
 			}
-			sys.Die("an ssh session is connected from %s, which is outside %s; applying the firewall would cut it. Add its network to lan_cidr in %s (comma-separated, e.g. 192.168.1.0/24,192.168.100.0/24).", peer, cidrs, e.O.ConfigFile)
+			sys.Die("an ssh session is connected from %s, which is outside %s; applying the firewall would cut it. Add its network to lan_cidr in %s (comma-separated, e.g. 192.168.1.0/24,10.0.0.0/24).", peer, cidrs, e.O.ConfigFile)
 		}
 	}
 	rules := fwRender(cidrs, ports)
@@ -448,18 +451,6 @@ func Run(e *env.Env) {
 	if e.O.Firewall || firewallRefresh {
 		firewallApply(e)
 	}
-}
-
-func Cmd(e *env.Env) {
-	if !e.O.DryRun {
-		sys.NeedRoot("harden")
-	}
-	e.HW.DetectOS()
-	e.OS.Preflight()
-	if !Requested(e) {
-		sys.Die("nothing to do: pass --firewall and/or --ssh-harden")
-	}
-	Run(e)
 }
 
 func Verify(v *sys.Checker) {

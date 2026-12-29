@@ -92,7 +92,7 @@ func Install(e *env.Env) {
 			e.LlamaBin = p
 		}
 	case "none":
-		sys.Info("--llamacpp none: not installing llama.cpp (Lemonade will download its own backends)")
+		sys.Info("llamacpp: none, not installing llama.cpp (Lemonade will download its own backends)")
 	}
 }
 
@@ -242,15 +242,15 @@ func llamaBuilds() []string {
 }
 
 func llamaPrune(e *env.Env) {
-	if e.O.KeepBuilds < 1 {
+	if e.O.RollbackHistory < 1 {
 		return
 	}
 	active, _ := filepath.EvalSymlinks(paths.LlamaLink)
 	b := llamaBuilds()
-	if len(b) <= e.O.KeepBuilds {
+	if len(b) <= e.O.RollbackHistory {
 		return
 	}
-	for _, old := range b[:len(b)-e.O.KeepBuilds] {
+	for _, old := range b[:len(b)-e.O.RollbackHistory] {
 		if r, _ := filepath.EvalSymlinks(old); r == active {
 			continue
 		}

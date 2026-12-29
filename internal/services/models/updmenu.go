@@ -915,7 +915,7 @@ func (m *menu) listHubLines(w, hgt int) []string {
 		case ticked:
 			base = stOK
 		case isAbl(config.Model{ID: x.ID}):
-			base = stAbl
+			_, base = refusalMark(config.Model{ID: x.ID})
 		}
 		check := "[ ]"
 		if ticked {
@@ -1151,8 +1151,8 @@ func (m *menu) hubModelHelp(x hubModel) string {
 	if x.SizeGB > 0 && m.hub.kind == "gguf" {
 		b.WriteString(stDim.Render(fmt.Sprintf("About %.0f GB for a 4-bit build (estimated from the parameter count); the builds screen lists the real sizes.", x.SizeGB)) + "\n")
 	}
-	if isAbl(config.Model{ID: x.ID}) {
-		b.WriteString(stAbl.Render("Abliterated / uncensored: the safety refusals were removed.") + "\n")
+	if t := refusalText(config.Model{ID: x.ID}); t != "" {
+		b.WriteString(t + "\n")
 	}
 	return b.String()
 }
