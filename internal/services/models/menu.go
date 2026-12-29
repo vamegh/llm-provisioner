@@ -34,6 +34,7 @@ var (
 	cRed    = lipgloss.Color("203")
 	cCyan   = lipgloss.Color("81")
 	cMag    = lipgloss.Color("177")
+	cOrange = lipgloss.Color("215")
 	cBlue   = lipgloss.Color("69")
 	cGrey   = lipgloss.Color("244")
 	cBorder = lipgloss.Color("240")
@@ -56,6 +57,7 @@ var (
 	stBad    = fg(cRed)
 	stMove   = fg(cBlue)
 	stAbl    = fg(cMag)
+	stUnc    = fg(cOrange)
 	stKey    = fg(cYellow).Bold(true)
 	stFocus  = lipgloss.NewStyle().Background(cYellow).Foreground(cBlack).Bold(true)
 	stButton = lipgloss.NewStyle().Background(cGreen).Foreground(cBlack).Bold(true)
@@ -68,11 +70,13 @@ type colID int
 const (
 	colInst colID = iota
 	colModel
+	colBackend
 	colHelper
 	colDisk
 	colSize
 	colRAM
 	colCtx
+	colSlots
 	colSamp
 	colSpeed
 	colRank
@@ -82,9 +86,9 @@ const (
 
 // colSpeed is the BENCH field, colRank the EVAL field.
 var (
-	colNames = [nCols]string{"INST", "MODEL", "HELPER", "DISK", "SIZE", "RAM", "CONTEXT", "SAMP", "BENCH", "EVAL", "PPL"}
-	colWidth = [nCols]int{4, 34, 6, 6, 4, 4, 7, 4, 5, 4, 4}
-	colRight = [nCols]bool{false, false, false, false, true, true, true, false, true, true, true}
+	colNames = [nCols]string{"INST", "MODEL", "BACKEND", "HELPER", "DISK", "SIZE", "RAM", "CONTEXT", "SLOTS", "SAMP", "BENCH", "EVAL", "PPL"}
+	colWidth = [nCols]int{4, 34, 11, 6, 6, 4, 4, 7, 5, 4, 5, 4, 4}
+	colRight = [nCols]bool{false, false, false, false, false, true, true, true, true, false, true, true, true}
 )
 
 // sideMin is the terminal width from which the help panel sits beside the list.
@@ -133,10 +137,10 @@ const (
 	mdKeys // the h page: the keys of the screen in use
 )
 
-var typeOrder = []string{"chat", "stt", "tts", "embedding", "rerank", "audio"}
+var typeOrder = []string{"chat", "image", "video", "stt", "tts", "embedding", "rerank", "audio"}
 
 var typeLabel = map[string]string{"chat": "Chat", "stt": "Speech to text", "tts": "Voice (text to speech)",
-	"embedding": "Embeddings", "rerank": "Reranking", "audio": "Music and sound"}
+	"embedding": "Embeddings", "rerank": "Reranking", "audio": "Music and sound", "image": "Image", "video": "Video"}
 
 var sortNames = []string{"catalog order", "rank", "size", "memory", "speed", "name"}
 
@@ -190,6 +194,7 @@ type frow struct {
 }
 
 type menu struct {
+	comfyAt string // the GPU ComfyUI uses, for the BACKEND cells (comfyGPU)
 	e       *env.Env
 	rows    []config.Model // working copy of the catalog (the choices)
 	orig    map[string]config.Model
@@ -232,10 +237,12 @@ type menu struct {
 	evalNow    string // what a running eval is doing ("" = none)
 	job        string // the test screen's test: eval, perplexity or bench
 	quick      bool   // eval: the quick eval
+	helperRun  bool   // eval: the helper bench (eval --helper) instead of the eval
 	pplTest    string // perplexity: both, hellaswag or winogrande
 	acts       []act  // the field menu (mdAct)
 	actCur     int
-	helperRole string // the HELPER menu: the role whose models are listed ("" = the roles)
+	helperRole string          // the HELPER menu: the role whose models are listed ("" = the roles)
+	engines    map[string]bool // the engines Lemonade has installed (nil = not asked: the setup choice counts)
 
 	keysMd    modal // the screen the h page explains
 	keysTop   int
@@ -264,31 +271,77 @@ func famKey(t, f string) string { return "f:" + t + "/" + f }
 func formatKey(t, f, g string) string { return "g:" + t + "/" + f + "/" + g }
 
 // formats are the groups of a family, in their order: how the model is run.
-var formats = []string{"gguf", "vllm", "npu", "lemonade"}
+var formats = []string{"gguf", "vllm", "npu", "engine", "comfyui", "thenoise", "sd-cpp", "lemonade"}
 
-var formatLabel = map[string]string{"gguf": "llama.cpp (GGUF)", "vllm": "vLLM", "npu": "NPU (FastFlowLM)", "lemonade": "Lemonade"}
+var formatLabel = map[string]string{"gguf": "llama.cpp (GGUF)", "vllm": "vLLM", "npu": "NPU (FastFlowLM)", "engine": "Lemonade engines (iGPU)", "lemonade": "Lemonade",
+	"comfyui": "ComfyUI", "thenoise": "Lemonade TheNoise", "sd-cpp": "Lemonade stable-diffusion.cpp"}
 
 // formatOf is the group a model belongs to: llama.cpp GGUF files, vLLM, the NPU, or one of Lemonade's own backends
 // (speech to text, voice).
 func formatOf(r config.Model) string {
 	switch {
+	case r.IsRow(): // listed under its base
+		return "gguf"
+	case r.Comfy(), r.Recipe == "thenoise", r.Recipe == "sd-cpp": // image and video models, by what runs them
+		return r.Recipe
 	case r.Recipe == "vllm":
 		return "vllm"
 	case r.Recipe == "flm":
 		return "npu"
+	case engineOnly(r):
+		return "engine"
 	case pulled(r):
 		return "lemonade"
 	}
 	return "gguf"
 }
 
-func isAbl(r config.Model) bool {
+// isAbl: a build with the safety refusals removed or reduced, either kind (refusalKind).
+func isAbl(r config.Model) bool { return refusalKind(r) != "" }
+
+// refusalKind tells the two kinds of build with fewer refusals apart by their name, because they are made
+// differently:
+//   - "abl" abliterated: the refusal direction is removed from the weights (directional ablation, Arditi et al.
+//     2024), no training; Heretic (p-e-w/heretic) is a tool that does it automatically, so "heretic" builds are
+//     abliterated too. The knowledge stays; the model stops declining.
+//   - "unc" uncensored / decensored / unfiltered: the name does not say how; such a build may be abliterated
+//     (Heretic outputs are often published as "decensored" or "uncensored") or fine-tuned on data without refusals,
+//     which also changes what it writes. The model card says which.
+func refusalKind(r config.Model) string {
 	u := strings.ToUpper(r.ID + " " + name(r) + " " + r.Description)
-	return strings.Contains(u, "ABLITERATED") || strings.Contains(u, "UNCENSORED") || strings.HasPrefix(r.ID, "abl-") || strings.Contains(r.ID, "-abl-") // abl- after the publisher (huihui-ai-abl-...)
+	switch {
+	case strings.Contains(u, "ABLITERAT") || strings.Contains(u, "HERETIC") || strings.HasPrefix(r.ID, "abl-") || strings.Contains(r.ID, "-abl-"): // abl- after the publisher (huihui-ai-abl-...)
+		return "abl"
+	case strings.Contains(u, "UNCENSORED") || strings.Contains(u, "DECENSORED") || strings.Contains(u, "UNFILTERED"):
+		return "unc"
+	}
+	return ""
+}
+
+// refusalMark is the list mark and style of a build with fewer refusals ("" = none).
+func refusalMark(r config.Model) (string, lipgloss.Style) {
+	switch refusalKind(r) {
+	case "abl":
+		return "⚠ ", stAbl
+	case "unc":
+		return "◇ ", stUnc
+	}
+	return "", stText
+}
+
+// refusalText is the help line of a build with fewer refusals.
+func refusalText(r config.Model) string {
+	switch refusalKind(r) {
+	case "abl":
+		return stAbl.Render("⚠ Abliterated: the refusal direction was removed from the weights (no training; \"heretic\" builds are made this way by the Heretic tool). It answers what the original refuses; its knowledge is the original's.")
+	case "unc":
+		return stUnc.Render("◇ Uncensored / decensored: built to refuse less, but the name does not say how: abliterated (no training) or fine-tuned on data without refusals (which also changes how it writes). The model card says which.")
+	}
+	return ""
 }
 
 func newMenu(e *env.Env) *menu {
-	m := &menu{e: e, rows: append([]config.Model(nil), e.O.Catalog...), orig: map[string]config.Model{},
+	m := &menu{e: e, rows: menuRows(e.O.Catalog), orig: map[string]config.Model{},
 		raw: map[string]int{}, total: map[string]int{}, fold: map[string]bool{}, reserve: e.O.ReserveGB,
 		flt: defaultFilter(), updSel: map[int]bool{}, pplTest: "both"}
 	for _, r := range m.rows {
@@ -311,6 +364,9 @@ func newMenu(e *env.Env) *menu {
 			m.fold[k] = false
 		}
 	}
+	if len(e.O.Engines) > 0 { // asked once: the BENCH menu offers only installed engines
+		m.engines = lemonade.InstalledEngines(e)
+	}
 	m.input = textinput.New()
 	m.input.CharLimit = 9
 	m.weigh()
@@ -322,6 +378,18 @@ func newMenu(e *env.Env) *menu {
 		}
 	}
 	return m
+}
+
+// menuRows are the catalog's models for the menu, without the engine rows that were removed (install: false and
+// no longer in Lemonade): unticking a row removes it, and the next save drops it from the config file.
+func menuRows(cat []config.Model) []config.Model {
+	var l []config.Model
+	for _, r := range cat {
+		if !r.IsRow() || r.Install || recordedDisk(r.ID) != "" {
+			l = append(l, r)
+		}
+	}
+	return l
 }
 
 // weigh counts the installed and chosen models per type and family. It runs when the menu opens and after an
@@ -342,6 +410,22 @@ func (m *menu) narrowed() bool { return strings.TrimSpace(m.search) != "" || !m.
 
 // fit tells where a model runs at its chosen context: setOne, setBoth or setNever.
 func (m *menu) fit(r config.Model) string {
+	if onChosenEGPU(m.e, r) { // set to the external GPU (BENCH, GPU): it must fit there
+		need := float64(r.RAMGiB)
+		if kvKnown(r) {
+			need = memAt(r, memCtxOf(r))
+		}
+		if need > eLimit(m.e) {
+			return setNever
+		}
+		return setEGPU
+	}
+	if engineOnly(r) { // a container engine: the iGPU only, never both GPUs
+		if fitsIGPU(m.e, r) != "" || (kvKnown(r) && memAt(r, memCtxOf(r)) > float64(limitOne(m.e)-headroomGiB)) {
+			return setNever
+		}
+		return setOne
+	}
 	if kvKnown(r) {
 		_, s := pickSet(m.e, r, modelOpts(m.e, r))
 		return s
@@ -538,7 +622,7 @@ func (m *menu) rebuild() {
 					continue
 				}
 				m.sortRows(gl)
-				for _, i := range gl {
+				for _, i := range m.underBase(gl) {
 					m.items = append(m.items, item{kind: itModel, typ: t, fam: f, format: g, row: i})
 				}
 			}
@@ -557,6 +641,42 @@ func (m *menu) rebuild() {
 	}
 	if m.cur < 0 {
 		m.cur = 0
+	}
+}
+
+// underBase puts each engine row right after its base model (rows whose base is not in the list keep their place).
+func (m *menu) underBase(l []int) []int {
+	in := map[string]bool{}
+	rowsOf := map[string][]int{}
+	for _, i := range l {
+		if !m.rows[i].IsRow() {
+			in[m.rows[i].ID] = true
+		}
+	}
+	for _, i := range l {
+		if r := m.rows[i]; r.IsRow() && in[r.Base] {
+			rowsOf[r.Base] = append(rowsOf[r.Base], i)
+		}
+	}
+	var out []int
+	for _, i := range l {
+		r := m.rows[i]
+		if r.IsRow() && in[r.Base] {
+			continue
+		}
+		out = append(out, i)
+		out = append(out, rowsOf[r.ID]...)
+	}
+	return out
+}
+
+// cursorTo puts the cursor on a model's line (when the list shows it).
+func (m *menu) cursorTo(id string) {
+	for i, it := range m.items {
+		if it.kind == itModel && m.rows[it.row].ID == id {
+			m.cur = i
+			return
+		}
 	}
 }
 
@@ -667,6 +787,12 @@ func (m *menu) rowChange(r config.Model) change {
 	if r.Backend != o.Backend {
 		p = append(p, "backend "+sys.OrStr(r.Backend, "fastest measured"))
 	}
+	if r.Options.Slots != o.Options.Slots {
+		p = append(p, fmt.Sprintf("slots %d", r.Options.SlotCount()))
+	}
+	if r.Options.Device != o.Options.Device {
+		p = append(p, "GPU "+sys.OrStr(r.Options.Device, "automatic"))
+	}
 	if sampChanged(r, o) {
 		p = append(p, "sampling "+sys.OrStr(r.SamplingInUse().Args(), "none"))
 	}
@@ -693,7 +819,23 @@ func (m *menu) changes() (add, move, del, ctx []change) {
 			ctx = append(ctx, c)
 		}
 	}
+	for _, id := range m.droppedRows() {
+		del = append(del, change{"−", stBad, id + " (engine row, never applied: removed from the catalog)", 0})
+	}
 	return
+}
+
+// droppedRows are the engine rows of the config file that the menu removed (never applied: nothing to delete in
+// Lemonade), sorted.
+func (m *menu) droppedRows() []string {
+	var l []string
+	for id, o := range m.orig {
+		if o.IsRow() && m.rowIndex(id) < 0 {
+			l = append(l, id)
+		}
+	}
+	sort.Strings(l)
+	return l
 }
 
 // pending: something differs from the config file (choices or the reserve).
@@ -703,11 +845,11 @@ func (m *menu) pending() bool {
 	}
 	for _, r := range m.rows {
 		o := m.orig[r.ID]
-		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || helpersChanged(r, o) || r.Default != o.Default || r.Backend != o.Backend || sampChanged(r, o) {
+		if r.Install != o.Install || diskOf(r) != diskOf(o) || r.ContextSize != o.ContextSize || helpersChanged(r, o) || r.Default != o.Default || r.Backend != o.Backend || sampChanged(r, o) || r.Options.Slots != o.Options.Slots || r.Options.Device != o.Options.Device {
 			return true
 		}
 	}
-	return false
+	return len(m.droppedRows()) > 0
 }
 
 // ---- actions ----------------------------------------------------------------------------------------------------
@@ -719,7 +861,14 @@ func (m *menu) toggleInstall() {
 		return
 	}
 	if !r.Install { // refuse a choice that the apply step would skip
+		b, _ := baseOf(m.rows, *r)
 		switch {
+		case r.IsRow() && !b.Install:
+			m.msg = r.ID + " runs the files of " + r.Base + ": tick " + r.Base + " first"
+			return
+		case r.IsRow() && engineOffer(m.e, *r, r.Engine, m.engines) != "":
+			m.msg = r.ID + ": " + engineOffer(m.e, *r, r.Engine, m.engines)
+			return
 		case !fitsMachine(m.e, *r):
 			need, limit, _ := selectable(m.e, *r)
 			m.msg = fmt.Sprintf("%s needs about %d GiB of GPU memory; this machine's limit is %d GiB", r.ID, need, limit)
@@ -741,7 +890,20 @@ func (m *menu) toggleInstall() {
 		m.msg = fmt.Sprintf("not enough space on the %s disk (%d GB needed, %d GB left after the %d GB reserve)", diskOf(*r), r.SizeGB, l[diskOf(*r)]+r.SizeGB, m.reserve)
 		return
 	}
+	id := r.ID
+	switch {
+	case !r.Install && r.IsRow(): // an engine row unticked: removed like one unticked under BENCH
+		m.untickRow(m.rowIndex(id))
+	case !r.Install: // the base unticked: its engine rows go with it
+		if l := m.rowsOf(id); len(l) > 0 {
+			for _, x := range l {
+				m.untickRow(m.rowIndex(x))
+			}
+			m.msg = id + " and its engine rows (" + strings.Join(l, ", ") + ") are removed on apply"
+		}
+	}
 	m.rebuild()
+	m.cursorTo(id)
 }
 
 func (m *menu) toggleDisk() {
@@ -756,6 +918,10 @@ func (m *menu) toggleDisk() {
 	}
 	if pulled(*r) {
 		m.msg = r.ID + " is downloaded by Lemonade itself (into its own folder): no disk choice"
+		return
+	}
+	if r.IsRow() {
+		m.msg = r.ID + " runs the files of " + r.Base + ": its disk is the one of " + r.Base
 		return
 	}
 	old := r.Disk
@@ -782,9 +948,13 @@ func (m *menu) ctxOptions(r config.Model) []ctxOpt {
 	add("recommended", r.Options.Ctx)
 	add("tested with a real prompt", r.TestedCtx)
 	if kvKnown(r) {
-		add("largest on the iGPU alone", maxCtx(r, limitOne(m.e)))
-		if b, ok := limitBoth(m.e); ok {
-			add("largest on both GPUs", maxCtx(r, b))
+		n := r.Options.SlotCount() // every slot has the full context
+		if onChosenEGPU(m.e, r) {
+			add("largest on the external GPU", maxCtx(r, int(eLimit(m.e)))/n/1024*1024)
+		}
+		add("largest on the iGPU alone", maxCtx(r, limitOne(m.e))/n/1024*1024)
+		if b, ok := limitBoth(m.e); ok && !engineOnly(r) {
+			add("largest on both GPUs", maxCtx(r, b)/n/1024*1024)
 		}
 	}
 	add("the model's maximum", r.NativeCtx)
@@ -826,8 +996,11 @@ func (m *menu) setCtx(n int) {
 		r.ContextSize = 0
 	}
 	if kvKnown(*r) {
-		if _, set := pickSet(m.e, *r, modelOpts(m.e, *r)); set == setNever {
-			m.msg = fmt.Sprintf("about %d GiB needed at this context, more than the %d GiB this machine can give: it may fail to load", int(memAt(*r, n)+0.999), bestLimit(m.e))
+		if m.fit(*r) == setNever {
+			m.msg = fmt.Sprintf("about %d GiB needed at this context (every slot), more than this machine can give it: it may fail to load", int(memAt(*r, memCtxOf(*r))+0.999))
+			if engineOnly(*r) {
+				m.msg = fmt.Sprintf("about %d GiB needed at this context (every slot), more than the iGPU's %d GiB: apply gives it the largest context that fits there", int(memAt(*r, memCtxOf(*r))+0.999), limitOne(m.e))
+			}
 		}
 	} else if n > r.Options.Ctx {
 		m.msg = kvUnknownMsg(*r, n)
@@ -1048,11 +1221,11 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.toggleDisk()
 			case colCtx:
 				m.openCtx()
-			case colHelper, colSpeed, colSamp, colRank, colPPL:
+			case colHelper, colSpeed, colSlots, colSamp, colRank, colPPL:
 				m.helperRole = ""
 				m.openAct()
 			default:
-				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, HELPER, DISK, CONTEXT, SAMP, BENCH, EVAL and PPL"
+				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, HELPER, DISK, CONTEXT, SLOTS, SAMP, BENCH, EVAL and PPL"
 			}
 		}
 	case " ", "x":
@@ -1069,6 +1242,8 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.openPerplexity()
 	case "b":
 		m.openBench()
+	case "i":
+		m.switchComfyGPU()
 	case "c":
 		m.openCtx()
 	case "a":
@@ -1391,13 +1566,15 @@ func (m *menu) setName(s string) string {
 		return "iGPU alone"
 	case setBoth:
 		return "both GPUs"
+	case setEGPU:
+		return "external GPU"
 	}
 	return "does not fit"
 }
 
 func (m *menu) setStyle(s string) lipgloss.Style {
 	switch s {
-	case setOne:
+	case setOne, setEGPU:
 		return stOK
 	case setBoth:
 		return stWarn
@@ -1420,6 +1597,10 @@ func rankStyle(r config.Model) lipgloss.Style {
 // ---- the screen ---------------------------------------------------------------------------------------------
 
 func (m *menu) View() string {
+	egpuMu.Lock()
+	egpuCacheOn = true
+	egpuMu.Unlock()
+	defer func() { egpuMu.Lock(); egpuCacheOn = false; egpuMu.Unlock() }()
 	if m.action != "" {
 		return ""
 	}
@@ -1564,7 +1745,7 @@ func (m *menu) leftTitle() string {
 		case jobPPL:
 			t = "Perplexity (llama-perplexity, information only)"
 		case jobBench:
-			t = "Bench (ROCm against Vulkan)"
+			t = "Bench (speed per backend, engine or GPU)"
 		}
 	case mdAct:
 		t = m.actTitle()
@@ -1718,8 +1899,24 @@ func (m *menu) itemLine(i, w int) string {
 			}
 		case colModel:
 			t = r.ID
-			if isAbl(r) {
-				t, st = "⚠ "+r.ID, stAbl
+			if r.IsRow() { // under its base
+				t = "↳ " + r.ID
+			}
+			if mk, ms := refusalMark(r); mk != "" {
+				t, st = mk+t, ms
+			}
+		case colBackend:
+			t = m.backendText(r)
+			if r.Backend != m.orig[r.ID].Backend || r.Options.Device != m.orig[r.ID].Options.Device {
+				st = stVal
+			}
+		case colSlots:
+			t = "-"
+			if hasSlots(r) {
+				t = strconv.Itoa(r.Options.SlotCount())
+			}
+			if r.Options.Slots != m.orig[r.ID].Options.Slots {
+				st = stVal
 			}
 		case colHelper:
 			t = m.helperCell(r)
@@ -1745,7 +1942,7 @@ func (m *menu) itemLine(i, w int) string {
 			if _, est := m.speedOf(r); est {
 				st = stDim
 			}
-			if r.Backend != m.orig[r.ID].Backend {
+			if r.Backend != m.orig[r.ID].Backend || m.rowsChanged(r.ID) {
 				st = stVal
 			}
 		case colSamp:
@@ -1763,6 +1960,12 @@ func (m *menu) itemLine(i, w int) string {
 		case colRank:
 			t = evalText(r)
 			st = rankStyle(r)
+			if h := helperEvalCell(m.rows, r); h != "" { // a helper row: its helper score
+				t, st = h, stVal
+			}
+		}
+		if r.Media() && (c == colCtx || c == colSamp || c == colPPL || c == colRank || c == colSlots || c == colHelper) {
+			t, st = "-", base // not for image and video models
 		}
 		t = cell(t, colWidth[c], colRight[c])
 		if isCur && c == m.col {
@@ -1895,7 +2098,7 @@ func (m *menu) applyLines() []string {
 	sec("Download", stOK, add)
 	sec("Move", stMove, move)
 	sec("Delete (files and Lemonade entry)", stBad, del)
-	sec("Settings (context, backend, sampling)", stVal, ctx)
+	sec("Settings (context, backend, engines, sampling)", stVal, ctx)
 	if m.reserve != m.e.O.ReserveGB {
 		l = append(l, "  "+stVal.Render(fmt.Sprintf("Reserve: %d GB → %d GB", m.e.O.ReserveGB, m.reserve)))
 	}
@@ -2087,8 +2290,8 @@ func (m *menu) help() (string, string) {
 
 // colHelp is the help of the focused field of a model.
 func (m *menu) colHelp(r config.Model) string {
-	return map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colHelper: m.helpHelper, colDisk: m.helpDisk, colSize: m.helpSize,
-		colRAM: m.helpRAM, colSpeed: m.helpBench, colCtx: m.helpCtx, colSamp: m.helpSamp, colRank: m.helpRank, colPPL: m.helpPPL}[m.col](r)
+	return map[colID]func(config.Model) string{colInst: m.helpInst, colModel: m.helpModel, colBackend: m.helpBackend, colHelper: m.helpHelper, colDisk: m.helpDisk, colSize: m.helpSize,
+		colRAM: m.helpRAM, colSpeed: m.helpBench, colCtx: m.helpCtx, colSlots: m.helpSlots, colSamp: m.helpSamp, colRank: m.helpRank, colPPL: m.helpPPL}[m.col](r)
 }
 
 func hdr(s string) string { return stHead.Render(s) }
@@ -2096,7 +2299,11 @@ func hdr(s string) string { return stHead.Render(s) }
 func (m *menu) helpInst(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
-	b.WriteString("Install: the model is downloaded from Hugging Face and set up in Lemonade when you apply. Unticking an installed model deletes its files and its Lemonade entry when you apply.\n\n")
+	if r.IsRow() {
+		b.WriteString("Install: this engine row is registered in Lemonade with the files of " + r.Base + " when you apply (nothing is downloaded). Unticking it deletes its Lemonade entry when you apply; the files stay with " + r.Base + ".\n\n")
+	} else {
+		b.WriteString("Install: the model is downloaded from Hugging Face and set up in Lemonade when you apply. Unticking an installed model deletes its files and its Lemonade entry (and its engine rows) when you apply.\n\n")
+	}
 	switch d := recordedDisk(r.ID); {
 	case d != "":
 		b.WriteString("Now: " + stOK.Render("installed") + " on the " + d + " disk, Lemonade name " + stVal.Render(lemonadeID(r)) + "\n")
@@ -2128,6 +2335,9 @@ func (m *menu) helpModel(r config.Model) string {
 		fmt.Fprintf(&b, "Publisher: %s (huggingface.co/%s)\n", stVal.Render(p), p)
 	}
 	fmt.Fprintf(&b, "Family:   %s\nType:     %s\nLemonade: %s\n", stVal.Render(famOf(r)), stVal.Render(typeLabel[typeOf(r)]), stVal.Render(lemonadeID(r)))
+	if r.IsRow() {
+		fmt.Fprintf(&b, "Engine:   %s, with the files of %s (engine row: nothing of its own to download)\n", stVal.Render(r.Engine), stVal.Render(r.Base))
+	}
 	if src := r.Source; src != "" {
 		fmt.Fprintf(&b, "Source:   %s\n", stVal.Render(src))
 	} else if repo := repoOf(r); repo != "" {
@@ -2156,8 +2366,8 @@ func (m *menu) helpModel(r config.Model) string {
 	if r.Eval != nil {
 		fmt.Fprintf(&b, "Eval:     %s\n", stVal.Render(r.Eval.Summary()))
 	}
-	if isAbl(r) {
-		b.WriteString(stAbl.Render("Abliterated: the safety refusals were removed from this build.") + "\n")
+	if t := refusalText(r); t != "" {
+		b.WriteString(t + "\n")
 	}
 	if a := r.SamplingInUse().Args(); a != "" {
 		b.WriteString("\n" + hdr("Sampling") + " (written as llama-server defaults; SAMP changes it)\n" + stVal.Render(a) + "\n")
@@ -2213,7 +2423,10 @@ func (m *menu) helpRAM(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
 	b.WriteString("RAM: the GPU memory the model needs at its chosen context. On this machine the GPU uses system memory (unified).\n\n")
-	c := ctxOf(r)
+	c := memCtxOf(r)
+	if n := r.Options.SlotCount(); n > 1 {
+		fmt.Fprintf(&b, "%d slots, each with its own KV cache of %s tokens: the KV cache is for %s tokens.\n", n, ctxStr(ctxOf(r)), ctxStr(c))
+	}
 	total := float64(ramShown(r))
 	if kvKnown(r) {
 		total = memAt(r, c)
@@ -2248,6 +2461,12 @@ func (m *menu) helpCtx(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
 	b.WriteString("Context: how many tokens the model can see at once: your prompt, the files it reads and its own answer. More context needs more memory (the KV cache).\n\n")
+	if n := r.Options.SlotCount(); n > 1 {
+		fmt.Fprintf(&b, "It has %d slots (SLOTS): each has this context, so the memory below is for %d times the tokens.\n\n", n, n)
+	}
+	if engineOnly(r) {
+		b.WriteString("It runs on the iGPU only: apply gives it at most the largest context that fits there.\n\n")
+	}
 	row := func(label string, v int) {
 		if v <= 0 {
 			return
@@ -2257,16 +2476,17 @@ func (m *menu) helpCtx(r config.Model) string {
 		set := m.fit(rr)
 		mem := float64(rr.RAMGiB)
 		if kvKnown(rr) {
-			mem = memAt(rr, v)
+			mem = memAt(rr, memCtxOf(rr))
 		}
 		fmt.Fprintf(&b, "  %-17s %6s %8s  %s\n", label, ctxStr(v), gib(mem), m.setStyle(set).Render(m.setName(set)))
 	}
 	row("recommended", r.Options.Ctx)
 	row("tested", r.TestedCtx)
 	if kvKnown(r) {
-		row("iGPU maximum", maxCtx(r, limitOne(m.e)))
-		if bl, ok := limitBoth(m.e); ok {
-			row("both GPUs max", maxCtx(r, bl))
+		n := r.Options.SlotCount()
+		row("iGPU maximum", maxCtx(r, limitOne(m.e))/n/1024*1024)
+		if bl, ok := limitBoth(m.e); ok && !engineOnly(r) {
+			row("both GPUs max", maxCtx(r, bl)/n/1024*1024)
 		}
 	}
 	row("model's maximum", r.NativeCtx)
@@ -2301,6 +2521,7 @@ func (m *menu) helpRank(r config.Model) string {
 	}
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
+	b.WriteString(helperEvalHelp(m.rows, r))
 	b.WriteString("EVAL: the rank from llm-provision eval, our own tests with exact answers: a 50 KB ledger (20 planted errors), a 100 KB project plan (34 planted issues), 10 Go tasks with hidden tests. Score = 25 ledger + 25 plan + 50 coding; 1 is the best score, \"=\" is a tie. " +
 		"Bonus: real faults of the plan that models found and that were not planted (14 so far). Finding one is never counted as wrong; it is listed below and gives no points. " +
 		"q after the rank: a quick eval ranked it (the ledger and 3 Go tasks, 16k thinking budget, at most 2 hours; score = 50 ledger + 50 coding), a rougher measure than the full eval.\n\n")
@@ -2390,6 +2611,7 @@ var formatHelp = map[string]string{
 	"gguf":     "GGUF files run by llama.cpp (built on this machine, ROCm or Vulkan). The tool downloads the files itself and registers them with Lemonade.",
 	"vllm":     "Hugging Face models in their own format (FP16, FP8, AWQ) run by Lemonade's vLLM backend (vllm:rocm). Lemonade downloads them. Needs vLLM turned on in setup (Optional).",
 	"npu":      "Small models run on the NPU by Lemonade's FastFlowLM backend (flm:npu). Lemonade downloads them. Needs the NPU turned on in setup (Optional).",
+	"engine":   "Models only one of Lemonade's engines runs (Halogen .hgn files, DS4's own GGUFs, ROCmFP4 builds for ROCm FPX, Loom packages, Strata's Qwen builds). Lemonade downloads them and runs them on the iGPU only (the container engines in a podman container; their memory check uses the iGPU alone). Needs the engine ticked in setup (Optional).",
 	"lemonade": "Models Lemonade downloads and runs with its own backends (whisper.cpp for speech to text, Kokoro for voice).",
 }
 
@@ -2459,7 +2681,7 @@ func (m *menu) helpFilter() string {
 	case "min", "max":
 		return "Only models whose download is within this size (GB). 0 = no limit."
 	case "abl":
-		return "Show or hide abliterated builds (safety refusals removed)."
+		return "Show or hide the builds with fewer refusals: ⚠ abliterated (the refusal direction removed from the weights, also \"heretic\" builds) and ◇ uncensored / decensored (made to refuse less; the name does not say how)."
 	case "type":
 		return "Model types: chat, speech to text, voice, embeddings, reranking, music and sound. Only types that are in the catalog are listed."
 	case "famsearch", "fam":
@@ -2511,7 +2733,7 @@ func Menu(e *env.Env) bool {
 		fmt.Println("No changes saved.")
 		return false
 	}
-	e.O.ModelCatalog = m.rows
+	e.O.ModelCatalog = config.OwnRows(m.rows) // engine rows keep only their own fields
 	e.O.ReserveGB = m.reserve
 	config.LoadCatalog(e.O)
 	return true
@@ -2526,12 +2748,15 @@ func ctxOf(r config.Model) int {
 	return r.Options.Ctx
 }
 
+// memCtxOf is the context the memory is for: ctxOf for each of the model's slots (each has its own KV cache).
+func memCtxOf(r config.Model) int { return ctxOf(r) * r.Options.SlotCount() }
+
 // ramShown is the memory the model needs at its chosen context (the fixed ram_gib without kv_gib_per_100k).
 func ramShown(r config.Model) int {
 	if !kvKnown(r) {
 		return r.RAMGiB
 	}
-	return int(memAt(r, ctxOf(r)) + 0.999)
+	return int(memAt(r, memCtxOf(r)) + 0.999)
 }
 
 func short(n int) string {

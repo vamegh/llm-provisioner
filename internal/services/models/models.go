@@ -12,6 +12,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // lemonadeState reports whether Lemonade knows the model (by its name) and has its files.
@@ -56,7 +58,7 @@ func baseOpts(e *env.Env, m config.Model) config.ModelOptions {
 	if o.Backend == "" {
 		o.Backend = "vulkan"
 	}
-	if o.Backend == "rocm" && !sys.IsDir("/opt/rocm") && !e.O.DryRun {
+	if o.Backend == "rocm" && !haveROCm() && !e.O.DryRun {
 		o.Backend = "vulkan"
 		if strings.HasPrefix(o.Device, "ROCm") {
 			o.Device = ""
@@ -77,8 +79,11 @@ func baseOpts(e *env.Env, m config.Model) config.ModelOptions {
 	if o.Ctx == 0 {
 		o.Ctx = 32768
 	}
-	if kvKnown(m) && e.HW.HaveDGPU {
+	if kvKnown(m) && e.HW.HaveDGPU && !m.IsRow() {
 		o, _ = pickSet(e, m, o)
+	}
+	if m.IsRow() { // an engine runs on the iGPU only: at most the context that fits there
+		o.Ctx = igpuCtx(e, m, o)
 	}
 	return o
 }
@@ -131,14 +136,19 @@ func Select(e *env.Env) {
 	}
 	fmt.Printf(". GPU memory limit: %d GiB.\n", e.HW.GTT)
 	fmt.Printf("  %-22s %-6s %7s  %s\n", "MODEL", "DISK", "SIZE-GB", "DECISION")
-	for i, m := range e.O.Catalog {
-		if !m.Install {
-			continue
-		}
+	chosen := map[string]bool{}
+	for _, i := range append(selectOrder(e.O.Catalog, false), selectOrder(e.O.Catalog, true)...) { // engine rows after the models whose files they run
+		m := e.O.Catalog[i]
 		d := diskOf(m)
 		why := ""
 		_, okDisk := budget[d]
 		switch {
+		case m.IsRow() && !chosen[m.Base]:
+			why = "skipped: runs the files of " + m.Base + ", which is not selected"
+		case m.IsRow() && engineOffer(e, m, m.Engine, nil) != "":
+			why = "skipped: " + engineOffer(e, m, m.Engine, nil)
+		case m.IsRow():
+			why = "selected (the files of " + m.Base + ")"
 		case !okDisk:
 			why = "skipped: disk: data, but no second disk is set up"
 		case !fitsMachine(e, m):
@@ -164,6 +174,7 @@ func Select(e *env.Env) {
 		}
 		if strings.HasPrefix(why, "selected") {
 			e.Selected = append(e.Selected, i)
+			chosen[m.ID] = true
 		}
 		fmt.Printf("  %-22s %-6s %7d  %s\n", m.ID, d, m.SizeGB, why)
 	}
@@ -173,6 +184,17 @@ func Select(e *env.Env) {
 	if l := selectedModels(e); len(l) > 0 {
 		fmt.Printf("  Helpers: %s.\n", helperLine(e, l))
 	}
+}
+
+// selectOrder are the indexes of the catalog's models set to install: the engine rows (rows) or the others.
+func selectOrder(cat []config.Model, rows bool) []int {
+	var l []int
+	for i, m := range cat {
+		if m.Install && m.IsRow() == rows {
+			l = append(l, i)
+		}
+	}
+	return l
 }
 
 // ---- Hugging Face downloads (no hf CLI) -----------------------------------------------------------------
@@ -271,7 +293,8 @@ func modelPullOne(e *env.Env, m config.Model, list []lemonade.Model) bool {
 }
 
 func modelsWriteOptions(e *env.Env) {
-	known := map[string]bool{} // every model Lemonade knows (also not downloaded), read before it stops
+	media := prepareMediaOptions(e) // read and set while Lemonade runs
+	known := map[string]bool{}      // every model Lemonade knows (also not downloaded), read before it stops
 	all, listErr := lemonade.AllModels(e)
 	for _, l := range all {
 		known[l.ID] = true
@@ -282,13 +305,29 @@ func modelsWriteOptions(e *env.Env) {
 		if old := renamedNow[m.ID]; old != "" && !nameInUse(m.ID, old) { // the options of the old name
 			lemonade.RecipeOptionsDelete(e, "user."+old)
 		}
+		if m.IsRow() { // the engine's recipe options
+			lemonade.RecipeOptionsSet(e, lemonadeID(m), engineOptions(m, modelOpts(e, m).Ctx))
+			known[lemonadeID(m)] = true
+			continue
+		}
+		if m.Comfy() { // ComfyUI's: nothing in Lemonade
+			continue
+		}
+		if m.Recipe == "thenoise" || m.Recipe == "sd-cpp" { // the image engines' GPU (gpuchoice.go)
+			writeMediaOptions(e, media, m)
+			continue
+		}
 		if pulled(m) { // Lemonade's own recipe (kokoro, whispercpp, vllm, flm): no llama.cpp options
-			if o := modelOpts(e, m); servedChat(m) && o.Ctx > 0 { // chat models of vLLM / the NPU: their context
+			if o := modelOpts(e, m); servedChat(m) && o.Ctx > 0 && config.EngineTakesCtx(m.Recipe) { // chat models of vLLM / the NPU / the engines: their context (not Loom: its package fixes it)
 				lemonade.RecipeOptionsSet(e, lemonadeID(m), map[string]any{"ctx_size": o.Ctx})
 			}
 			continue
 		}
 		writeLlamaOptions(e, m)
+	}
+	for _, k := range oldEntriesGone { // the older engine entries user.<id>@<engine>
+		lemonade.RecipeOptionsDelete(e, k)
+		delete(known, k)
 	}
 	if listErr == nil && len(all) > 0 { // options left by models that no longer exist in Lemonade (older renames)
 		for _, k := range lemonade.RecipeOptionsPrune(e, known) {
@@ -336,12 +375,21 @@ func restartHelperWatch(e *env.Env) {
 	sys.OK("%s started: it loads the default model and points %s at the main helper of the loaded model", HelperUnit, HelperRouter)
 }
 
-// writeLlamaOptions writes a llama.cpp model's Lemonade load options (context, arguments with the sampling in use,
-// backend, device) into recipe_options.json (lemond stopped).
+// writeLlamaOptions writes a llama.cpp model's Lemonade load options into recipe_options.json (lemond stopped).
 func writeLlamaOptions(e *env.Env, m config.Model) {
-	o := modelOpts(e, m)
-	args := strings.TrimSpace(o.Args + " -ngl all -fit off " + m.SamplingInUse().Args())
-	lemonade.RecipeOptionsSet(e, lemonadeID(m), map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device})
+	lemonade.RecipeOptionsSet(e, lemonadeID(m), llamaOptions(modelOpts(e, m), m.SamplingInUse()))
+}
+
+// llamaOptions are a llama.cpp model's load options: the context of each slot, the arguments with the sampling in
+// use, backend, device, and the slots (Lemonade's parallel_requests: it starts llama-server with --parallel N
+// --no-kv-unified and N x ctx_size, so every request has the full context).
+func llamaOptions(o config.ModelOptions, samp *config.Sampling) map[string]any {
+	args := strings.Join(strings.Fields(o.Args+" -ngl all -fit off "+samp.Args()), " ")
+	opts := map[string]any{"ctx_size": o.Ctx, "llamacpp_args": args, "llamacpp_backend": o.Backend, "llamacpp_device": o.Device}
+	if o.Slots > 1 {
+		opts["parallel_requests"] = o.Slots
+	}
+	return opts
 }
 
 // RewriteOptions writes the Lemonade load options of the given installed llama.cpp models again (after
@@ -353,7 +401,9 @@ func RewriteOptions(e *env.Env, list []config.Model) {
 	}
 	lemonade.Stop()
 	for _, m := range list {
-		writeLlamaOptions(e, m)
+		if !m.IsRow() { // rows have no backend choice
+			writeLlamaOptions(e, m)
+		}
 	}
 	_ = sys.Run("systemctl", "restart", "lemond")
 	if !lemonade.WaitReady(e) {
@@ -362,8 +412,8 @@ func RewriteOptions(e *env.Env, list []config.Model) {
 	restartHelperWatch(e)
 }
 
-// BenchDevices are the GPUs llm-provision bench uses for a model, in llama-bench's -dev form ("" = that backend is
-// not tried): the model's GPU number on each backend, or both GPUs on Vulkan when it does not fit the first GPU
+// BenchDevices are the GPUs llm-provision bench uses for a model, both GPUs written Vulkan0/Vulkan1 (the bench
+// turns that into Lemonade's Vulkan0,Vulkan1; "" = that backend is not tried): the model's GPU number on each backend, or both GPUs on Vulkan when it does not fit the first GPU
 // alone (ROCm does not drive the external GPU here).
 func BenchDevices(e *env.Env, m config.Model) (rocm, vulkan, why string) {
 	o := modelOpts(e, m)
@@ -378,16 +428,44 @@ func BenchDevices(e *env.Env, m config.Model) (rocm, vulkan, why string) {
 	}
 	n := strings.TrimLeft(strings.Split(o.Device, ",")[0], "ROCmVulkan")
 	rocm, vulkan = "ROCm"+n, "Vulkan"+n
-	if !sys.IsDir("/opt/rocm") {
+	if !haveROCm() {
 		rocm, why = "", "ROCm not tried: ROCm is not installed"
 	}
 	return rocm, vulkan, why
+}
+
+// BenchCtx is the context llm-provision bench loads a model with: the model's own context (as it runs for the
+// clients, e.g. 1M), at least want (room for the long prompt), or less where the model does not fit on the GPUs it
+// is measured on (both: both GPUs, as BenchDevices chose; igpu: the iGPU alone, for the engines), with room for the
+// KV cache of every slot. A model without
+// kv_gib_per_100k has a known memory only at its own context: it gets at most that.
+func BenchCtx(e *env.Env, m config.Model, want int, igpu, both bool) int {
+	own := modelOpts(e, m).Ctx
+	if igpu {
+		own = engineCtx(e, m)
+	}
+	want = max(want, own) // measured as it is used: the context changes the KV cache size and the speed
+	if m.NativeCtx > 0 {
+		want = min(want, m.NativeCtx)
+	}
+	if !kvKnown(m) {
+		return min(want, own)
+	}
+	limit := limitOne(e)
+	if b, ok := limitBoth(e); ok && !igpu && both {
+		limit = b
+	}
+	if c := maxCtx(m, limit) / m.Options.SlotCount() / 1024 * 1024; c > 0 && c < want { // every slot has its KV cache
+		return c
+	}
+	return want
 }
 
 // Install removes deselected models and places the selected ones. It returns false when nothing could be done
 // (Lemonade not running) or a model failed.
 func Install(e *env.Env) bool {
 	sys.Step("Models")
+	igpuIDs = strings.Fields(e.O.IGPUIDs) // which GPU is the iGPU (the engine rows of nathanw)
 	if e.Selected == nil {
 		Select(e)
 	}
@@ -435,11 +513,26 @@ func Install(e *env.Env) bool {
 		}
 	}
 	for _, i := range e.Selected {
-		if !modelPullOne(e, e.O.Catalog[i], list) {
+		if m := e.O.Catalog[i]; !m.IsRow() && !modelPullOne(e, m, list) {
+			failed++
+		}
+	}
+	oldEntriesGone = nil
+	for _, m := range e.O.Catalog { // engine entries of an older llm-provision (user.<id>@<engine>)
+		if len(recordedEngines(m.ID)) > 0 {
+			removeOldEngineEntries(e, m)
+		}
+	}
+	// engine rows, once their base's files are registered (installed is nil when Lemonade does not answer: the
+	// setup choice counts)
+	installed := lemonade.InstalledEngines(e)
+	for _, i := range e.Selected {
+		if m := e.O.Catalog[i]; m.IsRow() && !registerRow(e, m, installed) {
 			failed++
 		}
 	}
 	modelsWriteOptions(e)
+	writeMediaIndex(e)
 	setupRouters(e, selectedModels(e))
 	restartHelperWatch(e) // after the routers: it loads the default model once apply has ended
 	if failed > 0 {
@@ -448,34 +541,20 @@ func Install(e *env.Env) bool {
 	return failed == 0
 }
 
-func List(e *env.Env) {
-	config.LoadCatalog(e.O)
-	fmt.Printf("%-22s %-7s %-6s %7s %7s  %s\n", "ID", "INSTALL", "DISK", "SIZE-GB", "RAM-GIB", "DESCRIPTION")
-	for _, m := range e.O.Catalog {
-		fmt.Printf("%-22s %-7v %-6s %7d %7d  %s\n", m.ID, m.Install, diskOf(m), m.SizeGB, m.RAMGiB, m.Description)
-	}
-}
-
-func Status(e *env.Env) {
-	config.LoadCatalog(e.O)
-	list, err := lemonade.Models(e)
-	if err != nil {
-		sys.Warn("Lemonade does not answer (%v); is lemond running?", err)
-	}
-	fmt.Printf("%-22s %-7s %-6s %s\n", "ID", "INSTALL", "DISK", "STATE")
-	for _, m := range e.O.Catalog {
-		known, dl := lemonadeState(m, list)
-		st := "-"
-		switch {
-		case dl:
-			st = "ready in Lemonade"
-		case known:
-			st = "registered, files missing"
-		case recordedDisk(m.ID) != "":
-			st = "files on disk, not registered"
-		}
-		fmt.Printf("%-22s %-7v %-6s %s\n", m.ID, m.Install, sys.OrStr(recordedDisk(m.ID), "-"), st)
-	}
-}
-
 func fitsMachine(e *env.Env, m config.Model) bool { _, _, ok := selectable(e, m); return ok }
+
+// haveROCm: /opt/rocm is there (read once a second: the models menu asks for every row on every frame).
+func haveROCm() bool {
+	rocmMu.Lock()
+	defer rocmMu.Unlock()
+	if time.Since(rocmAt) > time.Second {
+		rocmHave, rocmAt = sys.IsDir("/opt/rocm"), time.Now()
+	}
+	return rocmHave
+}
+
+var (
+	rocmMu   sync.Mutex
+	rocmAt   time.Time
+	rocmHave bool
+)

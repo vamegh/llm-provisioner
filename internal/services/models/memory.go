@@ -71,6 +71,7 @@ func maxCtx(m config.Model, limit int) int {
 // Where a model runs at a given context.
 const (
 	setOne   = "one"    // the iGPU alone
+	setEGPU  = "egpu"   // the external GPU (a model set there)
 	setBoth  = "both"   // both GPUs, layer split
 	setNever = "toobig" // more than even the best set holds
 )
@@ -79,7 +80,7 @@ const (
 // Vulkan backend: ROCm has no support for the external GPU here). Only for models with kv_gib_per_100k.
 func pickSet(e *env.Env, m config.Model, o config.ModelOptions) (config.ModelOptions, string) {
 	o.Device = strings.Split(o.Device, ",")[0]
-	need := memAt(m, o.Ctx)
+	need := memAt(m, o.TotalCtx())
 	if need <= float64(limitOne(e)-headroomGiB) {
 		return o, setOne
 	}
@@ -98,7 +99,9 @@ func pickSet(e *env.Env, m config.Model, o config.ModelOptions) (config.ModelOpt
 // It returns the memory needed and the limit used.
 func selectable(e *env.Env, m config.Model) (need, limit int, ok bool) {
 	need, limit = m.RAMGiB, e.HW.GTT
-	if kvKnown(m) {
+	if kvKnown(m) && engineOnly(m) { // the container engines run on the iGPU only
+		need, limit = int(memAt(m, minCtx)+0.999), limitOne(e)-headroomGiB
+	} else if kvKnown(m) {
 		need, limit = int(memAt(m, minCtx)+0.999), bestLimit(e)-headroomGiB
 	}
 	return need, limit, need <= limit
@@ -212,7 +215,7 @@ func FillKV(o *config.Options) {
 	n := 0
 	for i := range o.ModelCatalog {
 		m := &o.ModelCatalog[i]
-		if m.KVGiBPer100k > 0 || m.Pull != "" || (m.Type != "" && m.Type != "chat") {
+		if m.KVGiBPer100k > 0 || m.Pull != "" || m.IsRow() || (m.Type != "" && m.Type != "chat") {
 			continue
 		}
 		f := MainFile(*m)

@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 
 	"llm-provisioner/internal/sys"
 )
@@ -69,7 +72,8 @@ func TestHelperRouterMCP(t *testing.T) {
 		t.Fatalf("helper: %q", helperID(m))
 	}
 	a := agents(m)
-	if a["helper"].(map[string]any)["mode"] != "subagent" || a["title"].(map[string]any)["model"] != "lemonade/user.Helper" {
+	if a["helper"].(map[string]any)["mode"] != "subagent" || a["title"].(map[string]any)["model"] != "lemonade/user.Helper" ||
+		a["explore"].(map[string]any)["model"] != "lemonade/user.Helper" {
 		t.Fatalf("agents: %+v", a)
 	}
 	var noHelper []ManModel
@@ -84,6 +88,16 @@ func TestHelperRouterMCP(t *testing.T) {
 	s := mcpServer("http://h:13305/api/v1", "K")
 	if s["url"] != "http://h:13305/mcp" || s["oauth"] != false || s["headers"].(map[string]any)["Authorization"] != "Bearer K" {
 		t.Fatalf("mcp: %+v", s)
+	}
+	img := imagesServer("http://h:13305/api/v1", "K", 13307)
+	if img["url"] != "http://h:13307/mcp" || img["headers"].(map[string]any)["Authorization"] != "Bearer K" {
+		t.Fatalf("images mcp: %+v", img)
+	}
+	if u := imagesURL("http://[fd00::1]:13305", 14000); u != "http://[fd00::1]:14000/mcp" {
+		t.Fatalf("IPv6: %s", u)
+	}
+	if u := imagesURL("https://box.lan/api/v1", 13307); u != "https://box.lan:13307/mcp" {
+		t.Fatalf("no port: %s", u)
 	}
 }
 
@@ -141,5 +155,139 @@ func TestServerDefault(t *testing.T) {
 	}
 	if serverDefault(rest) != "" {
 		t.Error("no user.Default: no server default")
+	}
+}
+
+// Hermes' config.yaml: llm-client sets the model endpoint and the helper's auxiliary tasks and keeps the user's
+// other keys and comments; a second run changes nothing.
+func TestHermesConfig(t *testing.T) {
+	old := []byte(`# my Hermes settings
+_config_version: 61
+
+model:
+  default: "anthropic/claude-opus-4.6"  # was OpenRouter
+  provider: "openrouter"
+  base_url: "https://openrouter.ai/api/v1"
+  key_env: OPENROUTER_API_KEY
+  context_length: 131072
+auxiliary:
+  vision:
+    provider: "openrouter"
+  title_generation:
+    enabled: false
+    provider: "openrouter"
+    base_url: "https://openrouter.ai/api/v1"
+    timeout: 30
+terminal:
+  backend: local
+`)
+	b, err := hermesConfig(old, "http://h:13305/api/v1", "user.Default", "user.Helper", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	if err := yaml.Unmarshal(b, &c); err != nil {
+		t.Fatal(err)
+	}
+	m := c["model"].(map[string]any)
+	if m["provider"] != "custom" || m["base_url"] != "http://h:13305/api/v1" || m["default"] != "user.Default" ||
+		m["api_key"] != "${LEMONADE_API_KEY}" || m["api_mode"] != "chat_completions" || m["key_env"] != nil || m["context_length"] != 131072 {
+		t.Fatalf("model: %+v", m)
+	}
+	aux := c["auxiliary"].(map[string]any)
+	tg := aux["title_generation"].(map[string]any)
+	if tg["provider"] != "main" || tg["model"] != "user.Helper" || tg["base_url"] != nil || tg["enabled"] != false || tg["timeout"] != 30 {
+		t.Fatalf("title_generation: %+v", tg)
+	}
+	if cp := aux["compression"].(map[string]any); cp["provider"] != "main" || cp["model"] != "user.Helper" {
+		t.Fatalf("compression: %+v", cp)
+	}
+	if aux["vision"].(map[string]any)["provider"] != "openrouter" || c["terminal"].(map[string]any)["backend"] != "local" || c["_config_version"] != 61 {
+		t.Fatalf("user keys lost: %s", b)
+	}
+	// Only our lines change (the old model and OpenRouter route lines); the user's lines (blank ones, comments,
+	// spacing) stay as they were.
+	for _, l := range strings.Split(string(old), "\n") {
+		if !strings.Contains(l, "openrouter") && !strings.Contains(l, "OPENROUTER") && !strings.Contains(l, "claude") && !strings.Contains(string(b), l+"\n") {
+			t.Errorf("line %q lost:\n%s", l, b)
+		}
+	}
+	if !strings.Contains(string(b), `  default: "user.Default"  # was OpenRouter`+"\n") || !strings.Contains(string(b), "61\n\nmodel:\n") {
+		t.Fatalf("value not replaced in place: %s", b)
+	}
+	// A flow-style mapping is written again from the parsed tree.
+	b2, err := hermesConfig([]byte("# keep\nmodel: {default: x, context_length: 8192}\n"), "u", "user.Default", "", true)
+	if err != nil || !strings.Contains(string(b2), "# keep") || !strings.Contains(string(b2), "context_length: 8192") ||
+		!strings.Contains(string(b2), "default: user.Default") {
+		t.Fatalf("flow style: %v %s", err, b2)
+	}
+	if again, _ := hermesConfig(b2, "u", "user.Default", "", true); string(again) != string(b2) {
+		t.Fatalf("second run changed the file: %s", again)
+	}
+	again, err := hermesConfig(b, "http://h:13305/api/v1", "user.Default", "user.Helper", true)
+	if err != nil || string(again) != string(b) {
+		t.Fatalf("second run changed the file: %v\n%s", err, again)
+	}
+	// No key: no api_key; no helper: auxiliary untouched; a missing file and model: "name" become mappings.
+	b, err = hermesConfig([]byte("model: some-model\n"), "http://h:13305/api/v1", "user.Default", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = nil
+	_ = yaml.Unmarshal(b, &c)
+	if m := c["model"].(map[string]any); m["default"] != "user.Default" || m["api_key"] != nil || c["auxiliary"] != nil {
+		t.Fatalf("%s", b)
+	}
+	if b, err = hermesConfig(nil, "u", "d", "h", true); err != nil || !strings.Contains(string(b), "provider: custom") {
+		t.Fatalf("%v %s", err, b)
+	}
+	if _, err := hermesConfig([]byte("- a\n- b\n"), "u", "d", "", true); err == nil {
+		t.Fatal("a list at the top level must be refused")
+	}
+	if _, err := hermesConfig([]byte("model: [\n"), "u", "d", "", true); err == nil {
+		t.Fatal("broken YAML must be refused")
+	}
+}
+
+// Hermes' .env: our key line is set or replaced (also an export line, duplicates dropped), other lines stay.
+func TestHermesEnv(t *testing.T) {
+	old := "# keys\nOPENROUTER_API_KEY=sk-or\nexport LEMONADE_API_KEY=old\nLEMONADE_API_KEY = older\nTELEGRAM_TOKEN=t"
+	got := hermesEnv(old, "LEMONADE_API_KEY", "new")
+	if want := "# keys\nOPENROUTER_API_KEY=sk-or\nLEMONADE_API_KEY=new\nTELEGRAM_TOKEN=t\n"; got != want {
+		t.Fatalf("%q", got)
+	}
+	if got := hermesEnv("", "LEMONADE_API_KEY", `a b"c`); got != "LEMONADE_API_KEY=\"a b\\\"c\"\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// With Hermes installed, writeHermes writes config.yaml and a private .env (backing up the old files) and
+// keeps the user's settings; without it, nothing is written.
+func TestWriteHermes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HERMES_HOME", "")
+	t.Setenv("PATH", t.TempDir()) // no hermes command
+	o := &Options{}
+	if f := writeHermes(o, home, "http://h:13305/api/v1", "K", "user.Default", "user.Helper"); f != nil || sys.FileExists(filepath.Join(home, ".hermes")) {
+		t.Fatalf("not installed: %v", f)
+	}
+	dir := filepath.Join(home, ".hermes")
+	_ = os.MkdirAll(dir, 0700)
+	_ = os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("memory:\n  memory_enabled: true\n"), 0644)
+	_ = os.WriteFile(filepath.Join(dir, ".env"), []byte("OTHER=1\n"), 0644)
+	if f := writeHermes(o, home, "http://h:13305/api/v1", "K", "user.Default", "user.Helper"); len(f) != 2 {
+		t.Fatalf("files: %v", f)
+	}
+	env, _ := os.ReadFile(filepath.Join(dir, ".env"))
+	fi, _ := os.Stat(filepath.Join(dir, ".env"))
+	if string(env) != "OTHER=1\nLEMONADE_API_KEY=K\n" || fi.Mode().Perm() != 0600 {
+		t.Fatalf(".env %q %o", env, fi.Mode().Perm())
+	}
+	conf, _ := os.ReadFile(filepath.Join(dir, "config.yaml"))
+	if !strings.Contains(string(conf), "memory_enabled: true") || !strings.Contains(string(conf), "default: user.Default") || strings.Contains(string(conf), "K\n") {
+		t.Fatalf("config.yaml: %s", conf)
+	}
+	if l, _ := filepath.Glob(filepath.Join(dir, "*.bak-*")); len(l) != 2 {
+		t.Fatalf("backups: %v", l)
 	}
 }

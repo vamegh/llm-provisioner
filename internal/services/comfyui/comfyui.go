@@ -52,7 +52,10 @@ func Index(e *env.Env) string {
 }
 
 // HIPIndex returns the ROCm device index ComfyUI should use ("" = all).
-func HIPIndex(e *env.Env) (string, string) {
+func HIPIndex(e *env.Env) (string, string) { return HIPIndexFor(e, e.O.ComfyUIGPU) }
+
+// HIPIndexFor is the KFD (ROCm) index of a GPU: igpu, egpu or auto (the external GPU when there is one).
+func HIPIndexFor(e *env.Env, want string) (string, string) {
 	gpus := hw.ListGPUs()
 	var igpuDev string
 	hasDGPU := false
@@ -69,7 +72,6 @@ func HIPIndex(e *env.Env) (string, string) {
 			hasDGPU = true
 		}
 	}
-	want := e.O.ComfyUIGPU
 	if want == "auto" || want == "" {
 		want = "igpu"
 		if hasDGPU {
@@ -119,11 +121,14 @@ const (
 	EnvFile = comfyEnv
 )
 
-// EnvLines is written at boot by `llm-provision gpu-order`.
+// EnvLines is written at boot by `llm-provision gpu-order` (the comfyui_gpu setting). It also writes GPUFile.
 func EnvLines(e *env.Env) []string {
-	idx, _ := HIPIndex(e)
+	idx, which := HIPIndex(e)
 	if idx == "" {
 		return nil
+	}
+	if f := strings.Fields(which); len(f) > 0 && !e.O.DryRun { // "egpu (gfx1201)": what HIPIndex found (gpu-order has no HW detection)
+		_ = os.WriteFile(GPUFile, []byte(f[0]+"\n"), 0644)
 	}
 	return []string{"HIP_VISIBLE_DEVICES=" + idx}
 }
@@ -161,9 +166,13 @@ func Install(e *env.Env) {
 	}
 	sys.EnsureDir(0755, "", comfyRoot)
 	sys.EnsureDir(0755, comfyUser+":"+comfyUser, comfyBase, comfyBase+"/custom_nodes")
-	sys.EnsureDir(0755, "", comfyModels)
-	for _, sd := range strings.Fields(comfyModelSD) {
-		sys.EnsureDir(0755, "", comfyModels+"/"+sd)
+	for _, d := range []string{"system", "data"} {
+		if r, err := ModelsRoot(e, d); err == nil {
+			sys.EnsureDir(0755, "", r)
+			for _, sd := range Folders {
+				sys.EnsureDir(0755, "", r+"/"+sd)
+			}
+		}
 	}
 	installed := sys.IsDir(comfyCode+"/.git") && sys.IsDir(comfyBase+"/custom_nodes/ComfyUI-GGUF/.git") && sys.FileExists(comfyVenv+"/bin/python")
 	if installed && !e.O.Updating {
@@ -183,13 +192,8 @@ func Install(e *env.Env) {
 		comfyPip("-r", comfyCode+"/requirements.txt")
 		comfyPip("-r", comfyBase+"/custom_nodes/ComfyUI-GGUF/requirements.txt")
 	}
-	var y strings.Builder
-	fmt.Fprintf(&y, "# Managed by llm-provision: shared model folders for ComfyUI.\nllm_provisioner:\n  base_path: %s\n", comfyModels)
-	for _, sd := range strings.Fields(comfyModelSD) {
-		fmt.Fprintf(&y, "  %s: %s/\n", sd, sd)
-	}
 	sys.EnsureDir(0755, "", filepath.Dir(comfyPaths))
-	sys.WriteFile(comfyPaths, y.String(), 0644, "")
+	sys.WriteFile(comfyPaths, extraPaths(e), 0644, "")
 	sys.WriteFile(comfyUnit, fmt.Sprintf(`[Unit]
 Description=ComfyUI (managed by llm-provision)
 Wants=llm-gpu-order.service

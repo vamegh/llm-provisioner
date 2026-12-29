@@ -35,6 +35,9 @@ const (
 	jobBench = "bench"
 )
 
+// helperMinutes is the expected length of one model's helper bench.
+const helperMinutes = 5
+
 // pplTests are the choices of the perplexity test ("" = both).
 var pplTests = []string{"both", "hellaswag", "winogrande"}
 
@@ -185,14 +188,18 @@ func (m *menu) reloadResults() {
 	m.rebuild()
 }
 
-// testable says why a test cannot run on a model ("" = it can): eval needs an installed chat model, perplexity
-// and bench its GGUF file (llama.cpp tools).
+// testable says why a test cannot run on a model ("" = it can): eval and bench need an installed chat model (bench
+// measures through Lemonade's API), perplexity its GGUF file (llama.cpp's own tool).
 func (m *menu) testable(r config.Model, job string) string {
 	switch {
+	case job == jobBench && r.Media() && recordedDisk(r.ID) != "": // the image and video bench
+		return ""
 	case recordedDisk(r.ID) == "" || !servedChat(r):
 		return r.ID + " is not an installed chat model (tick it and apply first)"
-	case job != jobEval && !llamaChat(r):
+	case job == jobPPL && !llamaChat(r):
 		return r.ID + " is not a llama.cpp (GGUF) model: " + job + " runs llama.cpp's own tools on the file"
+	case job == jobPPL && r.IsRow():
+		return r.ID + " runs the files of " + r.Base + ": perplexity measures the files with llama.cpp, so its scores are the ones of " + r.Base
 	}
 	return ""
 }
@@ -230,6 +237,9 @@ func (m *menu) needsRun(r config.Model) bool {
 	case jobBench:
 		return r.Bench == nil
 	}
+	if m.helperRun {
+		return r.HelperEval == nil
+	}
 	return r.Eval == nil || r.Eval.Incomplete != ""
 }
 
@@ -239,6 +249,8 @@ func (m *menu) minutes(r config.Model) (int, string) {
 		return pplMinutes(m.rows, r, m.pplTest)
 	case m.job == jobBench:
 		return benchMinutes(m.rows, r)
+	case m.helperRun:
+		return helperMinutes, "the helper jobs take 1-5 minutes a model (a thinking model about 5)"
 	case m.quick:
 		return quickMinutes(m.rows, r)
 	}
@@ -326,8 +338,18 @@ func (m *menu) keyEval(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.evalSel = map[string]bool{}
 	case "t":
 		switch m.job {
-		case jobEval:
-			m.quick = !m.quick
+		case jobEval: // full -> quick -> helper bench -> full
+			switch {
+			case m.helperRun:
+				m.helperRun = false
+			case m.quick:
+				m.quick, m.helperRun = false, true
+			default:
+				m.quick = true
+			}
+			for _, id := range m.evalIDs {
+				m.evalSel[id] = m.needsRun(m.row(id))
+			}
 		case jobPPL:
 			for i, t := range pplTests {
 				if t == m.pplTest {
@@ -358,6 +380,8 @@ func (m *menu) keyEval(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 // jobArgs are the command and flags of a test with the current choices (quick eval, perplexity test).
 func (m *menu) jobArgs(job string) []string {
 	switch {
+	case job == jobEval && m.helperRun:
+		return []string{"eval", "--helper"}
 	case job == jobEval && m.quick:
 		return []string{"eval", "--quick"}
 	case job == jobPPL:
@@ -406,12 +430,16 @@ func (m *menu) evalLines() []string {
 		l = []string{"", "  Perplexity runs llama.cpp's llama-perplexity on each ticked model: " + stVal.Render(pplTestName(m.pplTest)) + ",",
 			"  400 tasks each. Information only: it does not change the rank. The help panel has the caveats.", ""}
 	case jobBench:
-		l = []string{"", fmt.Sprintf("  Bench runs llama-bench on each ticked model, on ROCm and on Vulkan (%d-token prompt, 128 tokens written).", config.BenchPrompt),
-			fmt.Sprintf("  The faster backend (less time for %d + %d tokens) becomes the model's backend, unless you chose one.", config.BenchPrompt, config.BenchAnswer), ""}
+		l = []string{"", "  Bench loads each ticked model through Lemonade on ROCm, Vulkan and its engines and measures over the API:",
+			fmt.Sprintf("  a %d-token prompt with 128 tokens written, the same prompt cached, and a %d-token prompt.", config.BenchPrompt, config.BenchLong),
+			fmt.Sprintf("  The faster of ROCm and Vulkan (less time for %d + %d tokens) becomes the model's backend, unless you chose one.", config.BenchPrompt, config.BenchAnswer), ""}
 	default:
 		l = []string{"", "  " + stVal.Render("Full eval") + ": the 50 KB ledger, the 100 KB plan and 10 Go tasks (two attempts).",
 			"  The result is written into the config file and ranks the model.", ""}
-		if m.quick {
+		if m.helperRun {
+			l = []string{"", "  " + stVal.Render("Helper bench") + ": the helper jobs (title, summary, code, bug, JSON, 2 tool loops and 3 explore loops",
+				"  3 times each, vision for vision models), on the GPU the model runs on as a helper. Score 0-100 in EVAL with h.", ""}
+		} else if m.quick {
 			l = []string{"", "  " + stVal.Render("Quick eval") + ": the 50 KB ledger and the first 3 Go tasks, 16k thinking budget, at most 2 hours",
 				"  per model. Score 50 ledger + 50 coding; the rank shows q (ranked by a quick eval).", ""}
 		}
@@ -429,6 +457,9 @@ func (m *menu) evalLines() []string {
 		case m.job == jobBench && r.Bench != nil:
 			st = benchLine(*r.Bench)
 		case m.job == jobBench:
+		case m.helperRun && r.HelperEval != nil:
+			st = r.HelperEval.Summary()
+		case m.helperRun:
 		case r.Eval != nil && r.Eval.Incomplete != "":
 			st = stWarn.Render("incomplete (" + r.Eval.Date + "), not ranked")
 		case r.Eval != nil:
@@ -450,7 +481,14 @@ func (m *menu) evalLines() []string {
 	keys := "  " + stKey.Render("space") + " tick   " + stKey.Render("a") + " all   " + stKey.Render("n") + " none   "
 	switch m.job {
 	case jobEval:
-		keys += stKey.Render("t") + map[bool]string{true: " full eval   ", false: " quick eval   "}[m.quick]
+		next := " quick eval   "
+		switch {
+		case m.helperRun:
+			next = " full eval   "
+		case m.quick:
+			next = " helper bench   "
+		}
+		keys += stKey.Render("t") + next
 	case jobPPL:
 		keys += stKey.Render("t") + " which test   "
 	}
@@ -469,7 +507,19 @@ func benchLine(b config.BenchResult) string {
 		}
 		return fmt.Sprintf("%s %.0f/%.0f", name, pp, tg)
 	}
-	return fmt.Sprintf("%s, %s t/s, fastest %s (%s)", part("ROCm", b.ROCmPP, b.ROCmTG), part("Vulkan", b.VulkanPP, b.VulkanTG), b.Fastest, b.Date)
+	s := fmt.Sprintf("%s, %s", part("ROCm", b.ROCmPP, b.ROCmTG), part("Vulkan", b.VulkanPP, b.VulkanTG))
+	if b.ROCmPP <= 0 && b.VulkanPP <= 0 && len(b.Engines) > 0 { // a model Lemonade pulls: its one engine
+		s = ""
+	}
+	for _, g := range b.Engines {
+		s = strings.TrimPrefix(s+", "+part(g.Engine, g.PP, g.TG), ", ")
+	}
+	if b.Fastest != "" {
+		s += " t/s, fastest " + b.Fastest
+	} else {
+		s += " t/s"
+	}
+	return s + " (" + b.Date + ")"
 }
 
 // perplexityCaveats explain what the llama-perplexity scores mean and what they do not.
@@ -526,7 +576,7 @@ func (m *menu) helpEval() string {
 	s := "Eval: the ranking test (llm-provision eval). Models without a result are ticked.\n\nThe time per model is " +
 		"based on its last run, or estimated from the models already measured and the model's speed.\n"
 	if m.job == jobBench {
-		s = "Bench: llm-provision bench, ROCm against Vulkan. Models without a result are ticked.\n\nMost of the time is loading the file, once per backend.\n"
+		s = "Bench: llm-provision bench through Lemonade's API: chat models on ROCm and Vulkan, with each model's engines shown next to them; image and video models on each GPU they fit. Models without a result are ticked.\n\nMost of the time is loading the model, once per backend or engine, and the 32k-token prompt.\n"
 	}
 	if m.evalCur < len(m.evalIDs) {
 		r := m.row(m.evalIDs[m.evalCur])
@@ -558,7 +608,7 @@ func (m *menu) toggleDefault() {
 	if m.fit(*r) == setNever { // it would fail at every Lemonade start
 		need := r.RAMGiB
 		if kvKnown(*r) {
-			need = int(memAt(*r, ctxOf(*r)) + 0.999)
+			need = int(memAt(*r, memCtxOf(*r)) + 0.999)
 		}
 		m.msg = fmt.Sprintf("%s cannot be the default: about %d GiB needed at %s tokens, more than the %d GiB this machine can give; choose a smaller context (CTX) first", r.ID, need, ctxStr(ctxOf(*r)), bestLimit(m.e))
 		return
@@ -594,10 +644,11 @@ func (m *menu) cycleInst() {
 	case !r.Default && typeOf(*r) == "chat":
 		m.toggleDefault()
 	default:
+		id := r.ID // toggleInstall can drop an engine row from the rows
 		r.Default = false
 		m.toggleInstall()
-		if !r.Install && m.orig[r.ID].Default {
-			m.msg = r.ID + " is no longer the default; on apply it is removed and no model is loaded at start"
+		if i := m.rowIndex(id); (i < 0 || !m.rows[i].Install) && m.orig[id].Default {
+			m.msg = id + " is no longer the default; on apply it is removed and no model is loaded at start"
 		}
 	}
 }
@@ -613,15 +664,4 @@ func (m *menu) defaultChange() (was, now string) {
 		}
 	}
 	return
-}
-
-// chosen are the ticked models.
-func (m *menu) chosen() []config.Model {
-	var l []config.Model
-	for _, r := range m.rows {
-		if r.Install {
-			l = append(l, r)
-		}
-	}
-	return l
 }

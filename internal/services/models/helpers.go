@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"llm-provisioner/internal/config"
@@ -24,17 +25,17 @@ import (
 
 const (
 	roleMain   = "main"
+	roleAgent  = "agent"
 	roleVision = "vision"
 	roleVoice  = "voice"
 	roleSTT    = "stt"
 )
 
-var helperRoles = []string{roleMain, roleVision, roleVoice, roleSTT}
-
-var roleLabel = map[string]string{roleMain: "Main helper", roleVision: "Vision", roleVoice: "Voice", roleSTT: "Speech to text"}
+var roleLabel = map[string]string{roleMain: "Main helper", roleAgent: "Agent helper", roleVision: "Vision", roleVoice: "Voice", roleSTT: "Speech to text"}
 
 var roleJob = map[string]string{
-	roleMain:   "chat titles, summaries and subagent work (OpenCode, DeepSeek Harness)",
+	roleMain:   "chat titles and summaries (OpenCode), and subagent work when the agent helper is the default",
+	roleAgent:  "subagent and explore work: OpenCode's explore agent and the helper subagent, DeepSeek Harness subagents (a stronger model than the main helper, which keeps titles and summaries)",
 	roleVision: "requests with images, when the model has no vision",
 	roleVoice:  "text to speech (Lemonade's MCP voice tool)",
 	roleSTT:    "speech to text (Lemonade's MCP transcription tool)",
@@ -44,11 +45,15 @@ var roleJob = map[string]string{
 var roleAbility = map[string]string{roleVision: "vision", roleVoice: "tts", roleSTT: "stt"}
 
 // routerRegister registers (or updates) a router without pulling its models: /api/v1/pull of a collection pulls
-// every component, and FastFlowLM downloads an NPU model again in full (9 GB on 2026-12-13).
+// every component, and FastFlowLM downloads an NPU model again in full (9 GB).
 const routerRegister = "/api/v1/models/register"
 
 // HelperRouter is the fixed Lemonade name the clients call for the main helper.
 const HelperRouter = "user.Helper"
+
+// AgentRouter is the fixed Lemonade name the clients call for the agent helper (subagent and explore work). It
+// follows the loaded model like user.Helper; by default it points at the same model.
+const AgentRouter = "user.Agent"
 
 // Where a helper runs.
 const (
@@ -65,7 +70,8 @@ var placeOrder = map[string]int{placeSelf: 0, placeEGPU: 1, placeNPU: 2, placeIG
 type helperPick struct {
 	Role    string
 	Model   config.Model // empty ID = none
-	Self    bool         // the main model does the job itself (main role)
+	Self    bool         // the main model does the job itself (main and agent roles)
+	Default bool         // agent role in the menu: "the main helper", stored as "" (the default)
 	Place   string
 	BuiltIn bool // the main model has this ability itself (vision, voice, speech to text)
 	Chosen  bool // set in the config (helpers:), else the default
@@ -80,6 +86,8 @@ func (p helperPick) name() string {
 	switch {
 	case p.BuiltIn:
 		return "built in"
+	case p.Default:
+		return "the main helper"
 	case p.Self:
 		return "this model itself"
 	case p.Model.ID == "":
@@ -93,7 +101,7 @@ func helperMem(e *env.Env, h config.Model) float64 {
 	if typeOf(h) != "chat" {
 		return float64(max(h.RAMGiB, 1))
 	}
-	return memAt(h, baseOpts(e, h).Ctx)
+	return memAt(h, baseOpts(e, h).TotalCtx()) // every slot has its own KV cache
 }
 
 // pool is the memory a main model and its helpers use: on the iGPU (unified memory, the NPU's too) and on the
@@ -105,7 +113,7 @@ type pool struct {
 
 func mainPool(e *env.Env, mainM config.Model) pool {
 	o := baseOpts(e, mainM)
-	return pool{igpu: memAt(mainM, o.Ctx), split: strings.Contains(o.Device, ",")}
+	return pool{igpu: memAt(mainM, o.TotalCtx()), split: strings.Contains(o.Device, ",")}
 }
 
 // iLimit is the memory the iGPU pool may use: the iGPU alone, or both GPUs when the main model is split.
@@ -131,7 +139,7 @@ func place(e *env.Env, h config.Model, p pool) (string, bool) {
 		return placeCall, p.igpu+need <= iLimit(e, p)
 	case h.Recipe == "flm": // the NPU computes, the memory is the same unified memory
 		return placeNPU, p.igpu+need <= iLimit(e, p)
-	case llamaChat(h) && !p.split && eLimit(e) > 0 && p.egpu+need <= eLimit(e):
+	case llamaChat(h) && !h.IsRow() && !p.split && eLimit(e) > 0 && p.egpu+need <= eLimit(e): // engine rows: the iGPU only
 		return placeEGPU, true
 	}
 	return placeIGPU, p.igpu+need <= iLimit(e, p)
@@ -160,11 +168,19 @@ func findRow(rows []config.Model, id string) (config.Model, bool) {
 func installedOrChosen(r config.Model) bool { return r.Install }
 
 // recommendedHelper is the catalog's recommended helper (helper: true).
-func recommendedHelper(rows []config.Model) (config.Model, bool) { return helperOf(rows) }
+func recommendedHelper(rows []config.Model) (config.Model, bool) {
+	for _, m := range rows {
+		if m.Helper {
+			return m, true
+		}
+	}
+	return config.Model{}, false
+}
 
 // resolveHelpers picks the helper of every role for a main chat model: the user's choice (helpers: in the config),
-// else the default. Defaults: main = the model itself; vision = the main helper when it has vision, else the smallest
-// model with vision set to install that runs next to it; voice and speech to text = the installed ones.
+// else the default. Defaults: main = the model itself; agent = the main helper (same model, no extra memory);
+// vision = the main helper when it has vision, else the recommended helper when it has vision and fits, else the
+// smallest model with vision set to install that runs next to it; voice and speech to text = the installed ones.
 func resolveHelpers(e *env.Env, rows []config.Model, mainM config.Model) []helperPick {
 	p := mainPool(e, mainM)
 	var out []helperPick
@@ -184,6 +200,34 @@ func resolveHelpers(e *env.Env, rows []config.Model, mainM config.Model) []helpe
 		mp.Chosen, mp.Why = true, "your choice: the model does its own helper jobs"
 	}
 	out = append(out, mp)
+	// agent helper: the main helper unless chosen; a model other than the main helper takes memory next to it
+	ap := mp
+	ap.Role, ap.Chosen, ap.Why = roleAgent, false, "the default: the main helper"
+	if v := set.Role(roleAgent); v == "self" {
+		ap = helperPick{Role: roleAgent, Self: true, Place: placeSelf, Fits: true, Chosen: true, Why: "your choice: the model does its own subagent work"}
+	} else if v != "" && v != "none" { // none is not a choice for the agent helper: the default
+		if h, ok := findRow(rows, v); ok {
+			where, fits := mp.Place, mp.Fits
+			if mp.Self || h.ID != mp.Model.ID {
+				where, fits = place(e, h, p)
+				p = p.add(e, h, where)
+			}
+			ap = helperPick{Role: roleAgent, Model: h, Place: where, Chosen: true, Fits: fits, Why: "your choice"}
+			if !fits {
+				ap.Why = "your choice, but it does not fit next to the model: one of them is unloaded when the other runs"
+			}
+		}
+	}
+	out = append(out, ap)
+	// placedChat: a chat model already placed as the main or agent helper takes no more memory as the vision helper
+	placedChat := func(id string) (helperPick, bool) {
+		for _, q := range []helperPick{mp, ap} {
+			if !q.Self && q.Model.ID != "" && q.Model.ID == id {
+				return q, true
+			}
+		}
+		return helperPick{}, false
+	}
 	// vision, voice, speech to text
 	for _, role := range []string{roleVision, roleVoice, roleSTT} {
 		pk := helperPick{Role: role}
@@ -196,8 +240,8 @@ func resolveHelpers(e *env.Env, rows []config.Model, mainM config.Model) []helpe
 		case v != "":
 			if h, ok := findRow(rows, v); ok {
 				where, fits := place(e, h, p)
-				if role == roleVision && h.ID == mp.Model.ID {
-					where, fits = mp.Place, mp.Fits
+				if q, ok := placedChat(h.ID); role == roleVision && ok {
+					where, fits = q.Place, q.Fits
 				} else {
 					p = p.add(e, h, where)
 				}
@@ -208,7 +252,9 @@ func resolveHelpers(e *env.Env, rows []config.Model, mainM config.Model) []helpe
 			}
 		default:
 			pk = defaultPick(e, rows, mainM, role, mp, p)
-			if !pk.none() && !(role == roleVision && pk.Model.ID == mp.Model.ID) {
+			if q, ok := placedChat(pk.Model.ID); role == roleVision && !pk.none() && ok {
+				pk.Place, pk.Fits = q.Place, q.Fits
+			} else if !pk.none() {
 				p = p.add(e, pk.Model, pk.Place)
 			}
 		}
@@ -223,6 +269,14 @@ func defaultPick(e *env.Env, rows []config.Model, mainM config.Model, role strin
 	if role == roleVision && !mp.Self && mp.Model.Has("vision") {
 		pk.Model, pk.Place, pk.Fits, pk.Why = mp.Model, mp.Place, mp.Fits, "the default: the main helper has vision"
 		return pk
+	}
+	// the recommended helper when it has vision (tested as one, 6/6 on the helper bench's vision jobs): the default
+	// does not change when another vision model is installed or moved to the external GPU
+	if rec, ok := recommendedHelper(rows); role == roleVision && ok && rec.ID != mainM.ID && rec.Install && rec.Has("vision") && backendMissing(e, rec) == "" {
+		if where, fits := place(e, rec, p); fits {
+			pk.Model, pk.Place, pk.Why = rec, where, "the default: the recommended helper (it has vision)"
+			return pk
+		}
 	}
 	var l []config.Model
 	for _, r := range rows {
@@ -258,7 +312,7 @@ func defaultPick(e *env.Env, rows []config.Model, mainM config.Model, role strin
 }
 
 // helperCandidates lists what a role of a main model can use, best place first: for the main role "this model
-// itself" first, then the models that run next to it without swapping (external GPU, NPU, iGPU), each with its
+// itself" first (the agent role: "the main helper", the default, then "this model itself"), then the models that run next to it without swapping (external GPU, NPU, iGPU), each with its
 // place. The other roles' helpers count as already loaded.
 func helperCandidates(e *env.Env, rows []config.Model, mainM config.Model, role string) []helperPick {
 	picks := resolveHelpers(e, rows, mainM)
@@ -266,6 +320,9 @@ func helperCandidates(e *env.Env, rows []config.Model, mainM config.Model, role 
 		p := mainPool(e, mainM)
 		seen := map[string]bool{id: true}
 		for _, pk := range picks {
+			if pk.Role == roleAgent && role == roleMain && !pk.Chosen { // the default agent helper follows the main one
+				continue
+			}
 			if pk.Role != role && !pk.none() && !pk.Self && !pk.BuiltIn && !seen[pk.Model.ID] {
 				seen[pk.Model.ID] = true
 				p = p.add(e, pk.Model, pk.Place)
@@ -274,9 +331,14 @@ func helperCandidates(e *env.Env, rows []config.Model, mainM config.Model, role 
 		return p
 	}
 	var out []helperPick
-	if role == roleMain {
+	switch role {
+	case roleAgent:
+		d := picks[0]
+		d.Role, d.Default = roleAgent, true
+		out = append(out, d, helperPick{Role: role, Self: true, Place: placeSelf, Fits: true})
+	case roleMain:
 		out = append(out, helperPick{Role: role, Self: true, Place: placeSelf, Fits: true})
-	} else {
+	default:
 		out = append(out, helperPick{Role: role, Fits: true})
 	}
 	var l []helperPick
@@ -285,7 +347,7 @@ func helperCandidates(e *env.Env, rows []config.Model, mainM config.Model, role 
 			continue
 		}
 		switch {
-		case role == roleMain && !servedChat(r):
+		case (role == roleMain || role == roleAgent) && !servedChat(r):
 			continue
 		case role == roleVision && !(servedChat(r) && r.Has("vision")):
 			continue
@@ -293,7 +355,7 @@ func helperCandidates(e *env.Env, rows []config.Model, mainM config.Model, role 
 			continue
 		}
 		where, fits := place(e, r, poolFor(r.ID))
-		if role == roleVision && r.ID == picks[0].Model.ID && !picks[0].Self {
+		if (role == roleVision || role == roleAgent) && r.ID == picks[0].Model.ID && !picks[0].Self { // the main helper: already loaded
 			where, fits = picks[0].Place, picks[0].Fits
 		}
 		if fits {
@@ -323,14 +385,14 @@ func mainChats(list []config.Model) []config.Model {
 	return l
 }
 
-// loadedAtOnce is the number of chat models Lemonade keeps loaded (max_loaded_models): the main model, its main
-// helper and its vision helper when they are other models, for the chat model that needs the most.
+// loadedAtOnce is the number of chat models Lemonade keeps loaded (max_loaded_models): the main model, its main,
+// agent and vision helpers when they are other models, for the chat model that needs the most.
 func loadedAtOnce(e *env.Env, list []config.Model) (int, string) {
 	n, why := 1, "every chat model does its own helper jobs: one chat model at a time"
 	for _, m := range mainChats(list) {
 		ids := map[string]bool{}
 		for _, pk := range resolveHelpers(e, list, m) {
-			if (pk.Role == roleMain || pk.Role == roleVision) && !pk.none() && !pk.Self && !pk.BuiltIn && pk.Fits {
+			if chatHelper(pk.Role) && !pk.none() && !pk.Self && !pk.BuiltIn && pk.Fits {
 				ids[pk.Model.ID] = true
 			}
 		}
@@ -346,23 +408,46 @@ func loadedAtOnce(e *env.Env, list []config.Model) (int, string) {
 	return n, why
 }
 
-// onEGPU: the model is the main or vision helper of a chosen chat model and runs on the external GPU there.
+// chatHelper: the role takes a chat model that is loaded pinned next to the main model (main, agent, vision).
+func chatHelper(role string) bool { return role == roleMain || role == roleAgent || role == roleVision }
+
+// onEGPU: the model is the main, agent or vision helper of a chosen chat model and runs on the external GPU there.
 func onEGPU(e *env.Env, m config.Model) bool {
-	if !e.HW.HaveDGPU || !llamaChat(m) {
+	if !e.HW.HaveDGPU || !llamaChat(m) || m.IsRow() {
 		return false
 	}
+	return egpuHelpers(e)[m.ID]
+}
+
+// egpuHelpers are the ids of the helpers placed on the external GPU, worked out once a second for a catalog (the
+// models menu asks for every row on every frame; resolving every chat model's helpers each time made it lag
+// about a second per key with 90 models).
+func egpuHelpers(e *env.Env) map[string]bool {
+	egpuMu.Lock()
+	defer egpuMu.Unlock()
+	key := fmt.Sprintf("%p/%d", e.O, len(e.O.Catalog))
+	if egpuCacheOn && key == egpuKey && time.Since(egpuAt) < time.Second { // only while the menu draws (apply reads it fresh)
+		return egpuSet
+	}
+	set := map[string]bool{}
 	for _, mm := range mainChats(e.O.Catalog) {
-		if mm.ID == m.ID {
-			continue
-		}
 		for _, pk := range resolveHelpers(e, e.O.Catalog, mm) {
-			if pk.Model.ID == m.ID && pk.Place == placeEGPU {
-				return true
+			if pk.Place == placeEGPU && pk.Model.ID != mm.ID {
+				set[pk.Model.ID] = true
 			}
 		}
 	}
-	return false
+	egpuSet, egpuKey, egpuAt = set, key, time.Now()
+	return set
 }
+
+var (
+	egpuCacheOn bool // set while the models menu draws a frame (menu.View)
+	egpuMu      sync.Mutex
+	egpuKey     string
+	egpuAt      time.Time
+	egpuSet     map[string]bool
+)
 
 // visionPairs are the (main model, vision helper) pairs that need a vision router.
 func visionPairs(e *env.Env, list []config.Model) [][2]config.Model {
@@ -380,33 +465,111 @@ func visionPairs(e *env.Env, list []config.Model) [][2]config.Model {
 	return out
 }
 
-// helperRouterPolicy is the policy of user.Helper: every request goes to target.
-func helperRouterPolicy(target string) map[string]any {
+// helperRouterPolicy sends user.Helper's requests to target; requests with images to images when target has no
+// vision (images "" = no image rule), so that a client that sends a screenshot to user.Helper gets an answer
+// instead of an error when the main helper is text-only (the 4B helper has vision: 6/6 on the helper bench's image
+// jobs; LFM2 and the Qwen3-30B builds have none).
+func helperRouterPolicy(target, images string) map[string]any {
+	return helperPolicy(HelperRouter, target, images)
+}
+
+// agentRouterPolicy is the same policy for user.Agent (the agent helper).
+func agentRouterPolicy(target, images string) map[string]any {
+	return helperPolicy(AgentRouter, target, images)
+}
+
+// helperPolicy is the policy of a helper router (user.Helper, user.Agent): every request to target, requests with
+// images to images when that is set and another model.
+func helperPolicy(name, target, images string) map[string]any {
+	comp := []string{target}
+	rules := []any{}
+	who, id := "the main helper", "helper"
+	if name == AgentRouter {
+		who, id = "the agent helper", "agent"
+	}
+	if images != "" && images != target {
+		comp = append(comp, images)
+		rules = append(rules, map[string]any{"id": "images-to-vision", "match": map[string]any{"has_images": true}, "route_to": images,
+			"outputs": map[string]any{"reason": who + " has no vision"}})
+	}
+	rules = append(rules, map[string]any{"id": id, "match": map[string]any{"min_total_chars": 0}, "route_to": target})
 	return map[string]any{
-		"version": "1", "model_name": HelperRouter, "recipe": "collection.router",
-		"components": []string{target},
-		"routing": map[string]any{"candidates": []string{target}, "default_model": target,
-			"rules": []any{map[string]any{"id": "helper", "match": map[string]any{"min_total_chars": 0}, "route_to": target}}},
+		"version": "1", "model_name": name, "recipe": "collection.router",
+		"components": comp,
+		"routing":    map[string]any{"candidates": comp, "default_model": target, "rules": rules},
 	}
 }
 
-// pointHelper registers user.Helper again so it sends every request to target (a Lemonade id).
-func pointHelper(e *env.Env, target string) error {
-	if out, err := lemonade.Post(e, routerRegister, helperRouterPolicy(target)); err != nil {
+// helperRoute is where user.Helper sends a main model's requests: its main helper (or the model itself), and its
+// image requests when that one has no vision: the vision helper (or the main model when it has vision built in).
+func helperRoute(e *env.Env, mm config.Model) (target, images string) {
+	return routeOf(e, mm, roleMain)
+}
+
+// agentRoute is the same for user.Agent and the agent helper.
+func agentRoute(e *env.Env, mm config.Model) (target, images string) {
+	return routeOf(e, mm, roleAgent)
+}
+
+func routeOf(e *env.Env, mm config.Model, role string) (target, images string) {
+	picks := resolveHelpers(e, e.O.Catalog, mm)
+	tm := mm
+	for _, pk := range picks {
+		if pk.Role == role && !pk.Self && !pk.none() {
+			tm = pk.Model
+		}
+	}
+	target = lemonadeID(tm)
+	if tm.Has("vision") {
+		return target, ""
+	}
+	for _, pk := range picks {
+		switch {
+		case pk.Role != roleVision:
+		case pk.BuiltIn:
+			images = lemonadeID(mm)
+		case !pk.none():
+			images = lemonadeID(pk.Model)
+		}
+	}
+	return target, images
+}
+
+// pointHelper registers user.Helper again (see helperRouterPolicy).
+func pointHelper(e *env.Env, target, images string) error {
+	if out, err := lemonade.Post(e, routerRegister, helperRouterPolicy(target, images)); err != nil {
 		return fmt.Errorf("register %s -> %s: %v: %s", HelperRouter, target, err, sys.FirstLines(string(out), 2))
 	}
-	sys.StateSet("helper_target", target)
+	sys.StateSet("helper_target", target+map[bool]string{true: "", false: " images:" + images}[images == ""])
 	return nil
 }
 
-// registerHelperRouter registers user.Helper at apply time, so clients find it before a model is loaded: it points
-// at the default model's main helper, else the recommended helper, else the first chat model set to install;
-// llm-helper re-points it at the loaded model's main helper.
+// pointAgent registers user.Agent again (see agentRouterPolicy); the state key is agent_target.
+func pointAgent(e *env.Env, target, images string) error {
+	if out, err := lemonade.Post(e, routerRegister, agentRouterPolicy(target, images)); err != nil {
+		return fmt.Errorf("register %s -> %s: %v: %s", AgentRouter, target, err, sys.FirstLines(string(out), 2))
+	}
+	sys.StateSet("agent_target", target+map[bool]string{true: "", false: " images:" + images}[images == ""])
+	return nil
+}
+
+// registerHelperRouter registers user.Helper and user.Agent at apply time, so clients find them before a model is
+// loaded: they point at the default model's main (agent) helper, else the recommended helper, else the first chat
+// model set to install; llm-helper re-points them at the loaded model's helpers.
 func registerHelperRouter(e *env.Env, list []config.Model) {
+	registerRouter(e, list, roleMain)
+	registerRouter(e, list, roleAgent)
+}
+
+func registerRouter(e *env.Env, list []config.Model, role string) {
+	name, point, route, idx := HelperRouter, pointHelper, helperRoute, 0
+	if role == roleAgent {
+		name, point, route, idx = AgentRouter, pointAgent, agentRoute, 1
+	}
 	target := ""
 	if d, ok := defaultChat(list); ok {
 		target = lemonadeID(d)
-		if pk := resolveHelpers(e, list, d)[0]; !pk.Self {
+		if pk := resolveHelpers(e, list, d)[idx]; !pk.Self && !pk.none() {
 			target = lemonadeID(pk.Model)
 		}
 	} else if h, ok := recommendedHelper(list); ok && h.Install {
@@ -418,14 +581,20 @@ func registerHelperRouter(e *env.Env, list []config.Model) {
 		return
 	}
 	if e.O.DryRun {
-		sys.Dry("register %s -> %s (llm-helper follows the loaded model)", HelperRouter, target)
+		sys.Dry("register %s -> %s (llm-helper follows the loaded model)", name, target)
 		return
 	}
-	if err := pointHelper(e, target); err != nil {
+	images := ""
+	if d, ok := defaultChat(list); ok {
+		if t, img := route(e, d); t == target {
+			images = img
+		}
+	}
+	if err := point(e, target, images); err != nil {
 		sys.Warn("%v", err)
 		return
 	}
-	sys.OK("%s registered (now -> %s; llm-helper points it at the main helper of the loaded model)", HelperRouter, target)
+	sys.OK("%s registered (now -> %s; llm-helper points it at the %s of the loaded model)", name, target, strings.ToLower(roleLabel[role]))
 }
 
 // DefaultRouter is the fixed Lemonade name the clients (OpenCode through llm-client, dsh) use as their default
@@ -438,7 +607,7 @@ const DefaultRouter = "user.Default"
 // the default has vision itself, or no vision helper).
 func defaultRouterPolicy(target, vision string) map[string]any {
 	if vision == "" {
-		p := helperRouterPolicy(target)
+		p := helperRouterPolicy(target, "")
 		p["model_name"] = DefaultRouter
 		p["routing"].(map[string]any)["rules"] = []any{map[string]any{"id": "default", "match": map[string]any{"min_total_chars": 0}, "route_to": target}}
 		return p
@@ -502,8 +671,37 @@ func ApplyRunning() bool {
 	return pid != "" && pid != strconv.Itoa(os.Getpid()) && sys.FileExists("/proc/"+pid)
 }
 
+// helperLoads runs f (loads of the default model and the helpers) under paths.HelperBusy. A test writes its mark
+// first and then waits for HelperBusy to go (WaitHelperIdle); here the mark is written first and the test mark is
+// checked after it, so one of the two always sees the other. false: a test or apply runs, f was not run.
+func helperLoads(f func()) bool {
+	_ = os.WriteFile(paths.HelperBusy, []byte(strconv.Itoa(os.Getpid())), 0644)
+	defer os.Remove(paths.HelperBusy)
+	if EvalRunning() != "" || ApplyRunning() {
+		return false
+	}
+	f()
+	return true
+}
+
+// WaitHelperIdle is called by a test (eval, perplexity, bench) right after it wrote paths.EvalProgress: it waits
+// while llm-helper is loading models (at most 20 minutes; a gufo load can take minutes), so the test's own unload
+// comes after them. Without the wait the helper, restarted by models --apply, once loaded the default model and pinned the
+// 4B helper while a bench had started (llm-helper's check came before the bench's mark).
+func WaitHelperIdle() {
+	for t0 := time.Now(); time.Since(t0) < 20*time.Minute; time.Sleep(time.Second) {
+		pid := strings.TrimSpace(sys.ReadFile(paths.HelperBusy))
+		if pid == "" || pid == strconv.Itoa(os.Getpid()) || !sys.FileExists("/proc/"+pid) {
+			return
+		}
+	}
+}
+
 // HelperTarget is the model user.Helper points at now ("" = not registered yet).
 func HelperTarget() string { return sys.StateGet("helper_target") }
+
+// AgentTarget is the model user.Agent points at now ("" = not registered yet).
+func AgentTarget() string { return sys.StateGet("agent_target") }
 
 // loadedModel is one entry of Lemonade's loaded models.
 type loadedModel struct {
@@ -529,8 +727,8 @@ func sameID(a, b string) bool {
 	return strings.TrimPrefix(a, "user.") == strings.TrimPrefix(b, "user.")
 }
 
-// loadedMain is the main chat model Lemonade has loaded: an unpinned chat model of the catalog that is not the main
-// or vision helper of another loaded one; with several, the last in Lemonade's list. Catalog entries that share one
+// loadedMain is the main chat model Lemonade has loaded: an unpinned chat model of the catalog that is not the main,
+// agent or vision helper of another loaded one; with several, the last in Lemonade's list. Catalog entries that share one
 // Lemonade model: the one with helpers set. ok = false when none is.
 func loadedMain(e *env.Env, cat []config.Model, l []loadedModel) (config.Model, bool) {
 	var found []config.Model
@@ -554,7 +752,7 @@ func loadedMain(e *env.Env, cat []config.Model, l []loadedModel) (config.Model, 
 				continue
 			}
 			for _, pk := range resolveHelpers(e, cat, o) {
-				if (pk.Role == roleMain || pk.Role == roleVision) && !pk.Self && pk.Model.ID == id {
+				if chatHelper(pk.Role) && !pk.Self && pk.Model.ID == id {
 					return true
 				}
 			}
@@ -572,20 +770,23 @@ func loadedMain(e *env.Env, cat []config.Model, l []loadedModel) (config.Model, 
 	return config.Model{}, false
 }
 
-// applyHelpers makes Lemonade serve the helpers of main model mm: user.Helper points at its main helper, its main
-// and vision helpers are loaded pinned (they fit next to it), helpers it no longer needs are unpinned, its voice and
+// applyHelpers makes Lemonade serve the helpers of main model mm: user.Helper points at its main helper, user.Agent
+// at its agent helper, its main, agent and vision helpers are loaded pinned (they fit next to it), helpers it no longer needs are unpinned, its voice and
 // speech-to-text models are loaded.
 func applyHelpers(e *env.Env, mm config.Model, l []loadedModel) error {
 	picks := resolveHelpers(e, e.O.Catalog, mm)
-	target := lemonadeID(mm)
+	target, agent := lemonadeID(mm), lemonadeID(mm)
 	want := map[string]bool{}
 	var load []string
 	for _, pk := range picks {
 		switch {
 		case pk.BuiltIn || pk.none() || pk.Self:
-		case pk.Role == roleMain || pk.Role == roleVision:
-			if pk.Role == roleMain {
+		case chatHelper(pk.Role):
+			switch pk.Role {
+			case roleMain:
 				target = lemonadeID(pk.Model)
+			case roleAgent:
+				agent = lemonadeID(pk.Model)
 			}
 			if pk.Fits {
 				want[lemonadeID(pk.Model)] = true
@@ -594,11 +795,25 @@ func applyHelpers(e *env.Env, mm config.Model, l []loadedModel) error {
 			load = append(load, lemonadeID(pk.Model))
 		}
 	}
-	if HelperTarget() != target {
-		if err := pointHelper(e, target); err != nil {
+	_, images := helperRoute(e, mm)
+	if want := target + map[bool]string{true: "", false: " images:" + images}[images == "" || images == target]; HelperTarget() != want {
+		if images == target {
+			images = ""
+		}
+		if err := pointHelper(e, target, images); err != nil {
 			return err
 		}
-		fmt.Printf("%s -> %s (main model %s)\n", HelperRouter, target, mm.ID)
+		fmt.Printf("%s -> %s (main model %s)%s\n", HelperRouter, target, mm.ID, map[bool]string{true: "", false: "; images -> " + images}[images == ""])
+	}
+	_, aimg := agentRoute(e, mm)
+	if want := agent + map[bool]string{true: "", false: " images:" + aimg}[aimg == "" || aimg == agent]; AgentTarget() != want {
+		if aimg == agent {
+			aimg = ""
+		}
+		if err := pointAgent(e, agent, aimg); err != nil {
+			return err
+		}
+		fmt.Printf("%s -> %s (main model %s)%s\n", AgentRouter, agent, mm.ID, map[bool]string{true: "", false: "; images -> " + aimg}[aimg == ""])
 	}
 	var old []string
 	_ = json.Unmarshal([]byte(sys.StateGet("helper_pinned")), &old)
@@ -687,14 +902,21 @@ const helperPoll = 2 * time.Second
 // serves the helpers of the main model Lemonade has loaded (the default model's helpers when none is). It pauses
 // while eval, perplexity or bench run (they load and unload models themselves).
 func HelperWatch(e *env.Env) {
-	for ApplyRunning() { // models --apply is registering models and routers: no model load until it has ended
+	for ApplyRunning() || EvalRunning() != "" { // apply registers models; a test (eval, bench) owns the GPUs: no load until it has ended
 		time.Sleep(helperPoll)
 	}
-	if err := PinHelper(e); err != nil {
-		fmt.Println("start: " + err.Error())
+	for !helperLoads(func() {
+		if err := PinHelper(e); err != nil {
+			fmt.Println("start: " + err.Error())
+		}
+	}) { // a test or apply started in between: wait for it, then start again
+		for ApplyRunning() || EvalRunning() != "" {
+			time.Sleep(helperPoll)
+		}
 	}
 	last, mtime := "", fileTime(e.O.ConfigFile)
 	prev := map[string]bool{}
+	var share imageShare // the external GPU shared with ComfyUI (imageshare.go)
 	for {
 		time.Sleep(helperPoll)
 		if EvalRunning() != "" || ApplyRunning() {
@@ -723,10 +945,17 @@ func HelperWatch(e *env.Env) {
 				continue
 			}
 		}
-		if mm.ID == last {
+		if share.step(e, mm) {
+			last = "" // the helpers come back
+		}
+		if share.Paused() || mm.ID == last {
 			continue
 		}
-		if err := applyHelpers(e, mm, l); err != nil {
+		err = nil
+		if !helperLoads(func() { err = applyHelpers(e, mm, l) }) {
+			continue
+		}
+		if err != nil {
 			fmt.Println(mm.ID + ": " + err.Error())
 			continue
 		}

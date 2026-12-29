@@ -148,7 +148,7 @@ func CmdlineApply(e *env.Env) {
 	p := CmdlineParams(e)
 	ps := strings.Join(p, " ")
 	if len(p) == 0 {
-		sys.Info("no kernel command-line parameters needed (--iommu default)")
+		sys.Info("no kernel command-line parameters needed (iommu: default)")
 		if e.HW.Bootloader == "grub" {
 			t := sys.ReadFile("/etc/default/grub")
 			if nt, blk := removeBlock(t); blk != "" {

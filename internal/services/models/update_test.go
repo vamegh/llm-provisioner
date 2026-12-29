@@ -5,7 +5,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"llm-provisioner/internal/config"
+	"llm-provisioner/internal/env"
 )
 
 func kvStr(k string, v string) []byte {
@@ -142,5 +146,34 @@ func TestNestedBuilds(t *testing.T) {
 	}
 	if buildOf("ISTA-DASLab/Q-GSQ-RCO-IQ3_S-00002-of-00002.gguf") != "ISTA-DASLab/IQ3_S" {
 		t.Error("shard 2")
+	}
+}
+
+func TestBuildOfSkipsDrafts(t *testing.T) {
+	for _, f := range []string{"dflash-NVIDIA-Nemotron-3.5-Bolt-E4B-Q8_0.gguf", "mtp-gemma-4-E4B-it-Q8_0.gguf", "Qwen3-4B-draft-Q8_0.gguf"} {
+		if b := buildOf(f); b != "" {
+			t.Errorf("%s: build %q, want none (a draft)", f, b)
+		}
+	}
+	if b := buildOf("NVIDIA-Nemotron-3.5-Bolt-E4B-UD-Q4_K_XL.gguf"); b != "UD-Q4_K_XL" {
+		t.Errorf("model file: %q", b)
+	}
+}
+
+// TestNewModelRepoDate: a model the update check adds notes the day its Hugging Face repo last changed.
+func TestNewModelRepoDate(t *testing.T) {
+	for in, want := range map[string]string{"2026-12-20T08:15:00.000Z": "2026-12-20", "2026-11-03": "2026-11-03", "": "", "soon": ""} {
+		if got := repoDate(in); got != want {
+			t.Errorf("repoDate(%q) = %q, want %q", in, got, want)
+		}
+	}
+	e := &env.Env{O: config.Defaults()}
+	m := newModel(e, "unsloth/Foo-GGUF", "Q4_K_M", "", 10, map[string]any{}, "2026-12-20", "", map[string]bool{})
+	if !strings.HasPrefix(m.Notes, "Hugging Face repo updated 2026-12-20. ") {
+		t.Errorf("notes: %q", m.Notes)
+	}
+	m = newModel(e, "unsloth/Bar-GGUF", "Q4_K_M", "", 10, map[string]any{}, "", "", map[string]bool{})
+	if strings.Contains(m.Notes, "repo updated") {
+		t.Errorf("no date: %q", m.Notes)
 	}
 }

@@ -1,4 +1,5 @@
-// Package client sets up OpenCode on a client machine for an llm-provision server.
+// Package client sets up OpenCode (and Hermes Agent, when installed) on a client machine for an llm-provision
+// server.
 package client
 
 import (
@@ -6,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"llm-provisioner/internal/sys"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +29,8 @@ type ManModel struct {
 	Output     int
 	Vision     bool
 	Uncensored bool
-	Helper     bool // user.Helper, the server's fixed name for the main helper of the loaded model: subagent, titles, summaries
+	Helper     bool // user.Helper, the server's fixed name for the main helper of the loaded model: titles, summaries (subagents without user.Agent)
+	Agent      bool // user.Agent, the server's fixed name for the agent helper of the loaded model: the helper and explore subagents
 	Router     bool // a Lemonade vision router (collection.router): images go to a vision model
 }
 
@@ -37,6 +40,7 @@ type Options struct {
 	Default   string // default model id (default: user.Default, the server's router to its default model; else the first installed model that is not uncensored)
 	APIKey    string // Lemonade API key ("" = ask, "none" = no key)
 	NoInstall bool   // only write the configuration
+	ImagePort int    // port of the server's image MCP server (ComfyUI models; the server's image_mcp_port); 0 = not added
 	DryRun    bool
 }
 
@@ -67,7 +71,7 @@ func apiBase(u string) string {
 
 // toModels turns the API list into the models of the configuration: installed models only, sorted by id.
 // A router (user.Default, the vision routers) gets the context and vision of the model it sends text to (with an
-// image rule it takes images); user.Helper follows the loaded model and keeps the defaults.
+// image rule it takes images); user.Helper and user.Agent follow the loaded model and keep the defaults.
 func toModels(list []apiModel) []ManModel {
 	byID := map[string]apiModel{}
 	for _, m := range list {
@@ -75,7 +79,7 @@ func toModels(list []apiModel) []ManModel {
 		byID["user."+strings.TrimPrefix(m.ID, "user.")] = m // Lemonade lists path-registered models without user.
 	}
 	for i, m := range list {
-		if t, ok := byID[m.Routing.Default]; ok && m.Recipe == "collection.router" && m.ID != helperName {
+		if t, ok := byID[m.Routing.Default]; ok && m.Recipe == "collection.router" && m.ID != helperName && m.ID != agentName {
 			if list[i].RecipeOptions.CtxSize = t.RecipeOptions.CtxSize; list[i].RecipeOptions.CtxSize == 0 {
 				list[i].RecipeOptions.CtxSize = t.ContextLength
 			}
@@ -91,7 +95,7 @@ func toModels(list []apiModel) []ManModel {
 		if !m.Downloaded && !router {
 			continue
 		}
-		if m.Recipe != "" && m.Recipe != "llamacpp" && m.Recipe != "vllm" && m.Recipe != "flm" && !router { // speech, image and other non-chat models
+		if m.Recipe != "" && !chatRecipes[m.Recipe] && !router { // speech, image and other non-chat models
 			continue
 		}
 		ctx := m.RecipeOptions.CtxSize
@@ -107,15 +111,15 @@ func toModels(list []apiModel) []ManModel {
 		}
 		up := strings.ToUpper(m.ID)
 		unc := strings.Contains(up, "ABLITERATED") || strings.Contains(up, "UNCENSORED") || strings.Contains(up, ".ABL-") || strings.Contains(up, "-ABL-") // ids: huihui-ai-abl-...
-		helper := m.ID == helperName
-		vision := router && !helper && m.ID != defaultName // a vision router; user.Helper follows the loaded model, user.Default its target
+		helper, agent := m.ID == helperName, m.ID == agentName
+		vision := router && !helper && !agent && m.ID != defaultName // a vision router; user.Helper and user.Agent follow the loaded model, user.Default its target
 		for _, l := range m.Labels {
 			if l == "vision" {
 				vision = true
 			}
 		}
 		out = append(out, ManModel{ID: m.ID, Name: strings.TrimPrefix(m.ID, "user."), Context: ctx, Output: outTok, Vision: vision, Uncensored: unc,
-			Helper: helper, Router: router})
+			Helper: helper, Agent: agent, Router: router})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -154,7 +158,8 @@ func serverDefault(mods []ManModel) string {
 	return ""
 }
 
-// Run installs OpenCode (unless NoInstall) and writes its configuration for the server.
+// Run installs OpenCode (unless NoInstall) and writes its configuration for the server, and Hermes Agent's when
+// Hermes is installed.
 func Run(o *Options) {
 	if os.Geteuid() == 0 {
 		sys.Die("run llm-client as your normal user, not root (OpenCode is configured per user)")
@@ -204,7 +209,7 @@ func Run(o *Options) {
 	}
 	if def == "" {
 		for _, m := range mods {
-			if !m.Uncensored {
+			if !m.Uncensored && !m.Helper && !m.Agent { // the helper routers follow the loaded model: not a default
 				def = m.ID
 				break
 			}
@@ -256,7 +261,21 @@ func Run(o *Options) {
 	if a := agents(mods); a != nil {
 		cfg["agents"] = a
 	}
-	cfg["mcp"] = map[string]any{"servers": map[string]any{"lemonade": mcpServer(url, key)}}
+	servers := map[string]any{"lemonade": mcpServer(url, key)}
+	images := ""
+	if o.ImagePort > 0 { // only when it answers: it runs only on a server with ComfyUI
+		u := imagesURL(url, o.ImagePort)
+		switch code := probeMCP(u, key); code {
+		case http.StatusOK:
+			servers["images"] = imagesServer(url, key, o.ImagePort)
+			images = u
+		case 0:
+			sys.Info("no image MCP server at %s (the server has no ComfyUI, or another image_mcp_port: --image-mcp-port); not added", u)
+		default:
+			sys.Warn("the image MCP server at %s answered HTTP %d (wrong API key?); not added", u, code)
+		}
+	}
+	cfg["mcp"] = map[string]any{"servers": servers}
 	b, _ := json.MarshalIndent(cfg, "", "  ")
 	text := fmt.Sprintf("// Written by llm-client from the model list of %s (%s).\n// Contains the Lemonade API key: keep this file private (mode 600). Re-run llm-client after models change.\n%s\n", host, time.Now().Format(time.RFC3339), b)
 	if o.DryRun {
@@ -274,13 +293,32 @@ func Run(o *Options) {
 		sys.Warn("%s also exists; OpenCode merges both files. Check it does not override the provider.", filepath.Join(confDir, "opencode.json"))
 	}
 	clientWrite(o, filepath.Join(confDir, "AGENTS.md"), agentsMD, 0644)
+	hermes := writeHermes(o, home, url, key, def, helperID(mods))
 	fmt.Printf("\nDone: %d models, default lemonade/%s.\n", len(mods), def)
 	if h := helperID(mods); h != "" {
-		fmt.Printf("Helper: lemonade/%s (subagent \"helper\", titles and summaries).\n", h)
+		if a := agentID(mods); a != "" {
+			fmt.Printf("Helper: lemonade/%s (titles and summaries); agent helper: lemonade/%s (subagents \"helper\" and \"explore\").\n", h, a)
+		} else {
+			fmt.Printf("Helper: lemonade/%s (subagents \"helper\" and \"explore\", titles and summaries).\n", h)
+		}
 	}
-	fmt.Printf("Lemonade MCP server: %s (voice, speech to text, images).\nRestart OpenCode to load the new configuration.\n", mcpURL(url))
+	fmt.Printf("Lemonade MCP server: %s (voice, speech to text, Lemonade's image models).\n", mcpURL(url))
+	if images != "" {
+		fmt.Printf("Image MCP server: %s (ComfyUI models: generate_image, generate_video, list_models).\n", images)
+	}
+	fmt.Printf("OpenCode: %s, %s. Restart OpenCode to load the new configuration.\n", conf, filepath.Join(confDir, "AGENTS.md"))
+	if hermes != nil {
+		fmt.Printf("Hermes Agent: %s (model %s on this server", strings.Join(hermes, ", "), def)
+		if h := helperID(mods); h != "" {
+			fmt.Printf(", titles and compression on %s", h)
+		}
+		fmt.Println("). Restart Hermes to load it.")
+	}
 	if sys.FileExists(filepath.Join(home, ".opencode/bin/opencode")) && !sys.Have("opencode") {
 		fmt.Println("Open a new shell (or: export PATH=$HOME/.opencode/bin:$PATH) so 'opencode' is on PATH.")
+	}
+	if sys.Have("nvim") {
+		fmt.Print("\n" + nvimNote)
 	}
 }
 
@@ -376,6 +414,10 @@ func installOpenCode(o *Options, home string) {
 	}
 }
 
+// chatRecipes are Lemonade's recipes that serve chat models: llama.cpp, vLLM, the NPU, and the optional engines
+// (gufo, halogen, ds4, rocmfpx, loom, strata; the llama.cpp forks nathanw / halobox run under the llamacpp recipe).
+var chatRecipes = map[string]bool{"llamacpp": true, "vllm": true, "flm": true, "gufo": true, "halogen": true, "ds4": true, "rocmfpx": true, "loom": true, "strata": true}
+
 // helperName is the server's fixed name for the main helper (llm-provision's llm-helper points it at the helper
 // of the model Lemonade has loaded).
 const helperName = "user.Helper"
@@ -390,22 +432,41 @@ func helperID(mods []ManModel) string {
 	return ""
 }
 
-// agents gives the helper model the "helper" subagent and OpenCode's hidden title and summary agents (nil without a
-// helper).
+// agentName is the server's fixed name for the agent helper (subagent and explore work; llm-helper points it at the
+// agent helper of the loaded model, by default the main helper).
+const agentName = "user.Agent"
+
+// agentID is the agent helper's id ("" when the server has none).
+func agentID(mods []ManModel) string {
+	for _, m := range mods {
+		if m.Agent {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// agents gives the agent helper (user.Agent; the main helper when the server has none) the "helper" subagent and
+// OpenCode's explore subagent (codebase searches), and the main helper OpenCode's hidden title and summary agents
+// (nil without a helper).
 func agents(mods []ManModel) map[string]any {
 	h := helperID(mods)
 	if h == "" {
 		return nil
 	}
-	ref := "lemonade/" + h
+	ref, sub := "lemonade/"+h, "lemonade/"+h
+	if a := agentID(mods); a != "" {
+		sub = "lemonade/" + a
+	}
 	return map[string]any{
 		"helper": map[string]any{
-			"description": "The server's helper for the model in use (a small, fast model, or the model itself): quick lookups, summaries, reading files, simple edits. Use it for work that does not need the main model.",
+			"description": "The server's helper for the model in use. Delegate high-volume, low-reasoning work here: searching and reading files, exploring directories, grepping code, summarizing files or logs, formatting, boilerplate, simple single-file edits, quick lookups. Keep complex reasoning, planning, and multi-step refactors for the main model.",
 			"mode":        "subagent",
-			"model":       ref,
+			"model":       sub,
 		},
 		"title":   map[string]any{"model": ref},
 		"summary": map[string]any{"model": ref},
+		"explore": map[string]any{"model": sub},
 	}
 }
 
@@ -424,4 +485,39 @@ func mcpServer(api, key string) map[string]any {
 		s["headers"] = map[string]any{"Authorization": "Bearer " + key}
 	}
 	return s
+}
+
+// DefaultImagePort is the server's default image_mcp_port (llm-client cannot read the server's config).
+const DefaultImagePort = 13307
+
+// imagesURL is the image MCP endpoint on the Lemonade host (http://host:13305/api/v1 -> http://host:13307/mcp).
+func imagesURL(api string, port int) string {
+	u := strings.TrimSuffix(mcpURL(api), "/mcp")
+	if i := strings.LastIndex(u, ":"); i > strings.Index(u, "://")+2 && !strings.Contains(u[i:], "]") {
+		u = u[:i] // drop the Lemonade port (an IPv6 host keeps its brackets)
+	}
+	return fmt.Sprintf("%s:%d/mcp", u, port)
+}
+
+// imagesServer is OpenCode's remote MCP entry for the image MCP server (same key as Lemonade).
+func imagesServer(api, key string, port int) map[string]any {
+	s := mcpServer(api, key)
+	s["url"] = imagesURL(api, port)
+	return s
+}
+
+// probeMCP sends an MCP ping and returns the HTTP status (0 = no answer).
+func probeMCP(u, key string) int {
+	req, _ := http.NewRequest("POST", u, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		return 0
+	}
+	resp.Body.Close()
+	return resp.StatusCode
 }

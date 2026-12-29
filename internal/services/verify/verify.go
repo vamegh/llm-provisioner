@@ -15,6 +15,7 @@ import (
 	"llm-provisioner/internal/services/vllm"
 	"llm-provisioner/internal/sys"
 	"os"
+	"os/exec"
 	"strings"
 )
 
@@ -156,7 +157,17 @@ func Run(e *env.Env) bool {
 		}
 		v.Pass("llama.cpp: %s", sys.OrStr(ver, bin))
 		var devs []string
-		for _, l := range sys.Lines(sys.OutBoth(bin, "--list-devices")) {
+		// as Lemonade sees them: with the GPU order of gpu-order (HIP_VISIBLE_DEVICES, MESA_VK_DEVICE_SELECT), which
+		// can number them differently from a plain llama-server run
+		cmd := exec.Command(bin, "--list-devices")
+		cmd.Env = os.Environ()
+		for _, l := range sys.Lines(sys.ReadFile(paths.GPUOrderEnv)) {
+			if strings.Contains(l, "=") && !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				cmd.Env = append(cmd.Env, strings.TrimSpace(l))
+			}
+		}
+		out, _ := cmd.CombinedOutput()
+		for _, l := range sys.Lines(string(out)) {
 			t := strings.TrimSpace(l)
 			if strings.HasPrefix(t, "Vulkan") || strings.HasPrefix(t, "ROCm") {
 				if len(t) > 70 {
@@ -166,7 +177,7 @@ func Run(e *env.Env) bool {
 			}
 		}
 		if len(devs) > 0 {
-			v.Pass("llama.cpp devices: %s", strings.Join(devs, "; "))
+			v.Pass("llama.cpp devices (Lemonade's GPU order): %s", strings.Join(devs, "; "))
 		} else {
 			v.Warn("llama-server lists no GPU devices")
 		}
@@ -221,6 +232,7 @@ func Run(e *env.Env) bool {
 	modelsVerify(e, v)
 	npu.Verify(e, v)
 	vllm.Verify(e, v)
+	lemonade.VerifyEngines(e, v) // one check per ticked engine
 	for _, t := range []string{"amdgpu_top", "radeontop", "btop", "vulkaninfo", "rocminfo", "rocm-smi", "llama-bench", "smartctl", "sensors", "fwupdmgr"} {
 		if !sys.Have(t) && !sys.FileExists("/opt/rocm/bin/"+t) {
 			v.Warn("tool missing: %s (sudo llm-provision setup, Update)", t)

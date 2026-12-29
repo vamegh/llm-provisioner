@@ -198,9 +198,9 @@ func Setup(e *env.Env) {
 				fs = a
 			}
 		}
-		part, uuid = formatDisk(e, fs)
+		_, uuid = formatDisk(e, fs)
 	}
-	mountDisk(e, part, uuid, fs)
+	mountDisk(e, uuid, fs)
 	finish(e, fs)
 }
 
@@ -255,7 +255,7 @@ func formatDisk(e *env.Env, fs string) (part, uuid string) {
 }
 
 // mountDisk adds the fstab line (by UUID, nofail so a missing disk does not stop the boot) and mounts it.
-func mountDisk(e *env.Env, part, uuid, fs string) {
+func mountDisk(e *env.Env, uuid, fs string) {
 	mnt := e.O.DataMount
 	sys.EnsureDir(0755, "", mnt)
 	if !strings.Contains(sys.ReadFile("/etc/fstab"), "UUID="+uuid) {

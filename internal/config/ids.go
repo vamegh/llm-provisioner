@@ -48,7 +48,11 @@ func IDWithPublisher(publisher, id string) string {
 
 // renamedIDs are template entries whose new id is not just the publisher in front: the Q8 build of Qwen4-35B got the
 // id the Update menu gives that build.
-var renamedIDs = map[string]string{"qwen4-35b-q8": "unsloth-qwen4-35b-a3b-ud-q8_k_xl"}
+var renamedIDs = map[string]string{"qwen4-35b-q8": "unsloth-qwen4-35b-a3b-ud-q8_k_xl",
+	// the first ComfyUI entries (development builds) had ids that got the publisher in front of "comfyui-"
+	"comfy-org-comfyui-z-image-turbo": "comfy-org-z-image-turbo", "comfy-org-comfyui-z-image-turbo-heretic": "comfy-org-z-image-turbo-heretic",
+	"comfy-org-comfyui-flux2-klein-4b": "comfy-org-flux2-klein-4b", "comfy-org-comfyui-flux2-klein-4b-heretic": "comfy-org-flux2-klein-4b-heretic",
+	"comfy-org-comfyui-wan2.2-ti2v-5b": "comfy-org-wan2.2-ti2v-5b"}
 
 // buildKey is repo:build of a model in lower case ("" = unknown): from source, or from the first file list (its
 // first include pattern's folder, else the pattern).

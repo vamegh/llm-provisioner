@@ -11,14 +11,14 @@ import (
 	"llm-provisioner/internal/config"
 )
 
-// helperCell is the HELPER cell: ✓ when a main or vision helper model runs next to this chat model, - when the
+// helperCell is the HELPER cell: ✓ when a main, agent or vision helper model runs next to this chat model, - when the
 // model does its jobs itself, empty for other model types.
 func (m *menu) helperCell(r config.Model) string {
 	if !servedChat(r) {
 		return ""
 	}
 	for _, pk := range resolveHelpers(m.e, m.rows, r) {
-		if (pk.Role == roleMain || pk.Role == roleVision) && !pk.none() && !pk.Self && !pk.BuiltIn {
+		if chatHelper(pk.Role) && !pk.none() && !pk.Self && !pk.BuiltIn {
 			return "✓"
 		}
 	}
@@ -71,14 +71,15 @@ func (m *menu) helpHelper(r config.Model) string {
 		b.WriteString("\n" + n + "\n")
 	}
 	rec, ok := recommendedHelper(m.rows)
-	b.WriteString("\n" + hdr("Default") + ": the main helper is the model itself.\n")
+	b.WriteString("\n" + hdr("Default") + ": the main helper is the model itself; the agent helper is the main helper (same model, no extra memory).\n")
 	if ok {
 		fmt.Fprintf(&b, "%s: %s (tested as the helper: small, fast, vision, thinking off). It is offered when it fits next to this model.\n",
 			hdr("Recommended"), stOK.Render(rec.ID))
 	}
 	b.WriteString(stDim.Render(selfDrawbacks) + "\n\n")
 	b.WriteString("Clients call the main helper by one fixed name, " + stVal.Render(HelperRouter) + ": llm-helper points it at the main helper of the model " +
-		"Lemonade has loaded (the default model's when none is) and keeps that model's helpers loaded. Image requests of a model without vision go " +
+		"Lemonade has loaded (the default model's when none is) and keeps that model's helpers loaded. Subagent and explore work (OpenCode's explore agent and helper subagent, " +
+		"DeepSeek Harness subagents) calls " + stVal.Render(AgentRouter) + ", which llm-helper points at the agent helper the same way. Image requests of a model without vision go " +
 		"through its router, " + routerName(r) + ". Voice and speech-to-text models have their own slots: they never push a chat model out.\n")
 	if c := m.rowChange(r); c.sign == "*" && helpersChanged(r, m.orig[r.ID]) {
 		b.WriteString(stWarn.Render("Changed: applies when you apply.") + "\n")
@@ -108,23 +109,28 @@ func (m *menu) helperActs(r *config.Model) []act {
 		return l
 	}
 	role := m.helperRole
-	cur := ""
+	cur, curDefault := "", false
 	for _, pk := range picks {
 		if pk.Role == role {
-			cur = pk.name()
+			cur, curDefault = pk.name(), role == roleAgent && !pk.Chosen
 		}
 	}
 	var l []act
 	for _, c := range helperCandidates(m.e, m.rows, *r, role) {
 		c := c
-		a := act{label: c.name(), on: c.name() == cur}
+		a := act{label: c.name(), on: c.name() == cur && !curDefault}
 		switch {
+		case c.Default:
+			a.label, a.on = "the main helper ("+helperPick{Self: c.Self, Model: c.Model}.name()+")", curDefault
+			a.note = "the default: the same model as the main helper, no extra memory"
+		case c.Self && role == roleAgent:
+			a.note = "subagent work runs on this model: no extra memory, slow for a big model"
 		case c.Self:
 			a.note = "the default: no extra memory; helper jobs run on this model (slow for a big model)"
 		case c.none():
 			a.note = "no helper for this role"
 		default:
-			a.note = fmt.Sprintf("%s, %.0f GiB", c.Place, helperMem(m.e, c.Model))
+			a.note = fmt.Sprintf("%s, %.0f GiB", c.Place, helperMem(m.e, c.Model)) + helperScoreNote(c.Model)
 			if c.Model.Helper {
 				a.label += " (recommended)"
 			}
@@ -142,6 +148,10 @@ func (m *menu) helperActs(r *config.Model) []act {
 func (m *menu) setHelper(r *config.Model, role string, c helperPick) {
 	v := c.Model.ID
 	switch {
+	case c.Default:
+		v = "" // the agent helper's default: the main helper
+	case c.Self && role == roleAgent:
+		v = "self"
 	case c.Self:
 		v = "" // the default
 	case c.none():

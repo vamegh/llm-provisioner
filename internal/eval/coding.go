@@ -177,14 +177,5 @@ func runTests(dir string, t Task, code string, runAs []string) TestResult {
 	return res
 }
 
-// CodingTotal is the number of test cases of all tasks.
-func CodingTotal() int {
-	n := 0
-	for _, t := range Tasks() {
-		n += CaseCount(t)
-	}
-	return n
-}
-
 // fmtCases is "passed/total".
 func fmtCases(p, t int) string { return fmt.Sprintf("%d/%d", p, t) }

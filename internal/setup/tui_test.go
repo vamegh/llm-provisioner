@@ -162,7 +162,7 @@ func TestSetupGPUMemory(t *testing.T) {
 		t.Fatalf("iommu %q", u.s.IOMMU)
 	}
 	// a check box needs no edit mode
-	f = u.goField(t, "Do not edit the boot loader")
+	u.goField(t, "Do not edit the boot loader")
 	u.Update(key(" "))
 	if !u.s.SkipCmdline || u.md != mdNone {
 		t.Fatalf("check box: %v md %d", u.s.SkipCmdline, u.md)
@@ -295,5 +295,17 @@ func TestSetupNavigation(t *testing.T) {
 	u.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
 	if s := screen(u); !strings.Contains(s, "Help:") {
 		t.Errorf("narrow layout has no help:\n%s", s)
+	}
+}
+
+// An engine check box adds the engine to engines: or takes it off, in EngineList's order.
+func TestToggleEngine(t *testing.T) {
+	l := toggleEngine(nil, "halobox")
+	l = toggleEngine(l, "gufo")
+	if strings.Join(l, ",") != "gufo,halobox" {
+		t.Fatalf("%v", l)
+	}
+	if l = toggleEngine(l, "gufo"); strings.Join(l, ",") != "halobox" {
+		t.Fatalf("%v", l)
 	}
 }

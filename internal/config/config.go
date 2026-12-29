@@ -36,9 +36,9 @@ type Settings struct {
 	ROCmSeries        string   `json:"rocm_series" yaml:"rocm_series"` // latest | X.Y
 	LlamaCpp          string   `json:"llamacpp" yaml:"llamacpp"`       // source | aur | system | none
 	LlamaCppRef       string   `json:"llamacpp_ref" yaml:"llamacpp_ref"`
-	HIPTargets        string   `json:"hip_targets" yaml:"hip_targets"` // auto | "gfx1151;gfx1201"
-	KeepBuilds        int      `json:"keep_builds" yaml:"keep_builds"`
-	BuildJobs         string   `json:"build_jobs" yaml:"build_jobs"` // auto | N
+	HIPTargets        string   `json:"hip_targets" yaml:"hip_targets"`           // auto | "gfx1151;gfx1201"
+	RollbackHistory   int      `json:"rollback_history" yaml:"rollback_history"` // llama.cpp builds, Lemonade versions, file backups kept (llm-provision rollback)
+	BuildJobs         string   `json:"build_jobs" yaml:"build_jobs"`             // auto | N
 	EarlyOOM          bool     `json:"earlyoom" yaml:"earlyoom"`
 	Zram              bool     `json:"zram" yaml:"zram"`
 	LANCIDR           string   `json:"lan_cidr" yaml:"lan_cidr"`                                     // auto | comma list
@@ -52,8 +52,10 @@ type Settings struct {
 	ComfyUITorchIndex string   `json:"comfyui_torch_index" yaml:"comfyui_torch_index"`               // PyTorch wheel index (default rocm10.0 on download.pytorch.org)
 	NPU               bool     `json:"npu" yaml:"npu"`                                               // NPU through Lemonade's FastFlowLM backend (sets iommu=pt)
 	VLLM              bool     `json:"vllm" yaml:"vllm"`                                             // vLLM backend of Lemonade (vllm:rocm)
+	Engines           []string `json:"engines" yaml:"engines"`                                       // Lemonade container engines to install (EngineList names); not omitempty, so unticking the last one is saved
 	DSH               bool     `json:"dsh" yaml:"dsh"`                                               // opt-in DeepSeek Harness web UI (service on the LAN IP)
 	DSHPort           int      `json:"dsh_port" yaml:"dsh_port"`                                     // port of the dsh web UI (default 3080)
+	ImageMCPPort      int      `json:"image_mcp_port" yaml:"image_mcp_port"`                         // port of the image MCP server for the ComfyUI models (default 13307)
 	TrustedPublishers []string `json:"trusted_publishers" yaml:"trusted_publishers"`                 // the safe list: Hugging Face accounts the update check searches
 	PublisherSafeList bool     `json:"publisher_safe_list" yaml:"publisher_safe_list"`               // true = new models only from trusted_publishers; false = every account
 	OtherPublishers   []string `json:"other_publishers,omitempty" yaml:"other_publishers,omitempty"` // publishers taken off the safe list (kept so they can be ticked again)
@@ -75,6 +77,7 @@ type Options struct {
 	// Apply (false) only sets up what the settings changed and installs missing parts; installed ones stay as they are.
 	Updating bool
 	Quick    bool   // eval --quick
+	HelperEv bool   // eval --helper
 	Tests    string // perplexity --test=hellaswag|winogrande|both ("" = both)
 	// Catalog is the model list in use: the config file's model_catalog merged with the built-in list.
 	Catalog []Model
@@ -86,7 +89,7 @@ func Defaults() *Options {
 		GTTGiB: "auto", IOMMU: "off", EGPU: "auto", KernelUpgrade: true,
 		DataDisk: "ask", DataMount: "/opt/llm", DataFS: "auto", DataFormat: "ask", ReserveGB: 20, Listen: "lan", Port: 13305,
 		ROCm: true, ROCmSeries: "latest", LlamaCpp: "source", LlamaCppRef: "latest", HIPTargets: "auto",
-		KeepBuilds: 2, BuildJobs: "auto", LANCIDR: "auto", IGPUIDs: "1586", ComfyUIGPU: "auto", GPUFirst: "igpu", DSHPort: 3080,
+		RollbackHistory: 5, BuildJobs: "auto", LANCIDR: "auto", IGPUIDs: "1586", ComfyUIGPU: "auto", GPUFirst: "igpu", DSHPort: 3080, ImageMCPPort: 13307,
 		TrustedPublishers: []string{"unsloth", "ISTA-DASLab", "huihui-ai", "peasantsmith"}, PublisherSafeList: true,
 	}, ConfigFile: paths.ConfigFile, APIKey: "auto"}
 	// the model list of a new config: the one in the template
@@ -116,27 +119,41 @@ func Load(o *Options, path string) {
 	if err := decodeStrict(b, &o.Settings); err != nil {
 		sys.Die("cannot read %s: %v (fix or remove the key)", path, err)
 	}
+	if msgs := migrateRows(&o.Settings); len(msgs) > 0 && !oldFormatNoted { // a dry run or not root: MigrateEngineRows did not write it
+		oldFormatNoted = true
+		for _, m := range msgs {
+			fmt.Printf("[info]  %s (read the new way; written by the next llm-provision run as root without --dry-run)\n", m)
+		}
+	}
 	addNewBuiltins(o)
 }
 
-// addNewBuiltins adds the template's models that the config file does not list yet (models that came with a newer
-// llm-provision, for example the helper and the speech models). Save writes them into the file.
-func addNewBuiltins(o *Options) {
-	if len(o.ModelCatalog) == 0 {
-		return
-	}
+// oldFormatNoted: Load has told once that the file still has the old engines: / options.parallel settings.
+var oldFormatNoted bool
+
+// TemplateCatalog is the model_catalog of the built-in template (nil when it does not parse).
+func TemplateCatalog() []Model {
 	var t struct {
 		ModelCatalog []Model `yaml:"model_catalog"`
 	}
 	if err := yaml.Unmarshal(templateYAML, &t); err != nil {
+		return nil
+	}
+	return t.ModelCatalog
+}
+
+// addNewBuiltins adds the template's models that the config file does not list yet (models that came with a newer
+// llm-provision, for example the helper, the speech models and the image and video models). Save writes them into the file.
+func addNewBuiltins(o *Options) {
+	if len(o.ModelCatalog) == 0 {
 		return
 	}
 	have := map[string]bool{}
 	for _, m := range o.ModelCatalog {
 		have[m.ID] = true
 	}
-	for _, m := range t.ModelCatalog {
-		if !have[m.ID] && (m.Helper || m.Pull != "") {
+	for _, m := range TemplateCatalog() {
+		if !have[m.ID] && (m.Helper || m.Pull != "" || m.Media()) {
 			m.Install = false // added unticked: the user ticks it in the models menu
 			o.ModelCatalog = append(o.ModelCatalog, m)
 		}
@@ -145,7 +162,7 @@ func addNewBuiltins(o *Options) {
 
 // obsoleteKeys are settings that older versions wrote and that no longer exist; Load ignores them and Save removes
 // them from the file.
-var obsoleteKeys = map[string]bool{"vllm_image": true, "vllm_gpu": true, "vllm_port": true}
+var obsoleteKeys = map[string]bool{"vllm_image": true, "vllm_gpu": true, "vllm_port": true, "keep_builds": true} // keep_builds: now rollback_history
 
 // dropObsolete returns the file without the obsolete top-level keys.
 func dropObsolete(b []byte) []byte {
@@ -247,6 +264,7 @@ func BenchResults(path string) map[string]*BenchResult {
 	}
 	var s Settings
 	_ = yaml.Unmarshal(b, &s)
+	migrateRows(&s) // an older file: the engines' results belong to the engine rows
 	for i := range s.ModelCatalog {
 		if s.ModelCatalog[i].Bench != nil {
 			out[s.ModelCatalog[i].ID] = s.ModelCatalog[i].Bench
@@ -300,14 +318,20 @@ func save(o *Options, id string, r *EvalResult, p *PerplexityResult, br *BenchRe
 	}
 	var disk Settings
 	_ = yaml.Unmarshal(cur, &disk)
+	migrateRows(&disk) // results of an older file under the new ids
 	evals := map[string]*EvalResult{}
 	ppl := map[string]*PerplexityResult{}
 	bench := map[string]*BenchResult{}
+	helperEvals := map[string]*HelperEvalResult{}
 	for i := range disk.ModelCatalog {
 		movePerplexity(&disk.ModelCatalog[i])
 		evals[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Eval
 		ppl[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Perplexity
 		bench[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].Bench
+		helperEvals[disk.ModelCatalog[i].ID] = disk.ModelCatalog[i].HelperEval
+	}
+	if id != "" && helperSave != nil {
+		helperEvals[id] = helperSave
 	}
 	if id != "" && br != nil {
 		bench[id] = br
@@ -322,6 +346,7 @@ func save(o *Options, id string, r *EvalResult, p *PerplexityResult, br *BenchRe
 		o.ModelCatalog[i].Eval = evals[o.ModelCatalog[i].ID]
 		o.ModelCatalog[i].Perplexity = ppl[o.ModelCatalog[i].ID]
 		o.ModelCatalog[i].Bench = bench[o.ModelCatalog[i].ID]
+		o.ModelCatalog[i].HelperEval = helperEvals[o.ModelCatalog[i].ID]
 	}
 	LoadCatalog(o)
 	out, err := merged(cur, o.Settings)
@@ -622,6 +647,8 @@ func ParseFlags(o *Options, args []string) {
 			o.Update = true
 		case a == "--quick":
 			o.Quick = true
+		case a == "--helper":
+			o.HelperEv = true
 		case strings.HasPrefix(a, "--test="):
 			o.Tests = strings.TrimPrefix(a, "--test=")
 			if o.Tests != "hellaswag" && o.Tests != "winogrande" && o.Tests != "both" {
@@ -659,7 +686,7 @@ func Validate(o *Options) {
 		return false
 	}
 	if !in(o.IOMMU, "off", "pt", "default") {
-		sys.Die("--iommu must be off|pt|default")
+		sys.Die("iommu must be off|pt|default")
 	}
 	if !in(o.EGPU, "auto", "yes", "no") {
 		sys.Die("egpu must be auto|yes|no")
@@ -680,13 +707,21 @@ func Validate(o *Options) {
 		sys.Die("data_mount must be an absolute path")
 	}
 	if !in(o.Listen, "lan", "localhost") {
-		sys.Die("--listen must be lan|localhost")
+		sys.Die("listen must be lan|localhost")
 	}
 	if !in(o.LlamaCpp, "source", "aur", "system", "none") {
-		sys.Die("--llamacpp must be source|aur|system|none")
+		sys.Die("llamacpp must be source|aur|system|none")
 	}
 	if o.DSHPort < 1024 || o.DSHPort > 65535 || (o.DSH && o.DSHPort == o.Port) {
 		sys.Die("dsh_port must be a free port from 1024 to 65535 (not the Lemonade port %d)", o.Port)
+	}
+	if o.ImageMCPPort < 1024 || o.ImageMCPPort > 65535 || o.ImageMCPPort == o.Port || o.ImageMCPPort == o.DSHPort {
+		sys.Die("image_mcp_port must be a free port from 1024 to 65535 (not the Lemonade port %d or dsh_port %d)", o.Port, o.DSHPort)
+	}
+	for _, n := range o.Engines {
+		if _, ok := EngineByName(n); !ok {
+			sys.Die("engines: %q is not an engine (allowed: %s)", n, strings.Join(EngineNames(), ", "))
+		}
 	}
 	if o.GTTGiB != "auto" {
 		if _, err := strconv.Atoi(o.GTTGiB); err != nil {
@@ -696,7 +731,7 @@ func Validate(o *Options) {
 	if o.LANCIDR != "auto" {
 		for _, n := range strings.Split(o.LANCIDR, ",") {
 			if _, _, err := net.ParseCIDR(strings.TrimSpace(n)); err != nil {
-				sys.Die("lan_cidr must be auto or networks like 192.168.1.0/24,192.168.100.0/24 (got %q)", n)
+				sys.Die("lan_cidr must be auto or networks like 192.168.1.0/24,10.0.0.0/24 (got %q)", n)
 			}
 		}
 	}

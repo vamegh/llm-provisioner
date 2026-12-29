@@ -241,7 +241,15 @@ func TestLoadAddsNewBuiltins(t *testing.T) {
 	for _, m := range o.Catalog {
 		ids = append(ids, m.ID)
 	}
-	if strings.Join(ids, ",") != "mine,unsloth-qwen35-4b-helper,lemonade-qwen36-35b-fp8-vllm,lemonade-qwen36-27b-fp8-vllm,lemonade-gemma4-e4b-npu,lemonade-kokoro-v1,lemonade-whisper-large-v3-turbo" {
+	if strings.Join(ids, ",") != "mine,unsloth-qwen35-4b-helper,lemonade-qwen36-35b-fp8-vllm,lemonade-qwen36-27b-fp8-vllm,lemonade-gemma4-e4b-npu,"+
+		"lemonade-qwen3.8-flash-next-halogen,lemonade-qwen4-35b-a3b-halogen,lemonade-deepseek-v4-flash-iq2xxs-ds4,lemonade-deepseek-v4-flash-hybrid-q2q4-ds4,"+
+		"lemonade-deepseek-v4-flash-vision-iq2xxs-ds4,lemonade-deepseek-v4-flash-vision-hybrid-q2q4-ds4,lemonade-glm-5.3-flash-q2-ds4,"+
+		"lemonade-qwen3.8-27b-rocmfp4-strix-mtp,lemonade-gemma-4-26b-a4b-it-rocmfp4,lemonade-qwen3.6-35b-a3b-rocmfp4-mtp,"+
+		"lemonade-qwen4-35b-a3b-ud-q4_k_xl-loom,lemonade-qwen4-35b-a3b-ud-q8_k_xl-loom,lemonade-lfm2.5-24b-a2b-loom,lemonade-qwen3.5-4b-loom,lemonade-qwen3-coder-30b-a3b-instruct-loom,"+
+		"lemonade-qwen3.8-flash-next-unsloth-ud-q4_k_xl-strata,lemonade-qwen3.6-35b-a3b-strata,lemonade-kokoro-v1,lemonade-whisper-large-v3-turbo,"+
+		"comfy-org-z-image-turbo,comfy-org-z-image-turbo-int8,comfy-org-z-image-turbo-heretic,comfy-org-flux2-klein-4b,comfy-org-flux2-klein-4b-heretic,comfy-org-wan2.2-ti2v-5b,"+
+		"lemonade-z-image-turbo-thenoise,lemonade-flux2-klein-4b-thenoise,lemonade-qwen-image-2.1-turbo-thenoise,lemonade-krea-2-turbo-thenoise,"+
+		"lemonade-wan2.2-ti2v-5b-turbo-thenoise,lemonade-ltx-2.5-22b-thenoise,lemonade-z-image-turbo-sdcpp,lemonade-flux2-klein-4b-sdcpp,lemonade-qwen-image-2512-sdcpp" {
 		t.Fatalf("catalog: %v", ids)
 	}
 	for _, m := range o.Catalog[1:] {
@@ -260,5 +268,30 @@ func TestModelHas(t *testing.T) {
 	}
 	if !(Model{HF: &HFSpec{Expose: []string{"a/mmproj-BF16.gguf"}}}).Has("vision") {
 		t.Fatal("vision from hf.expose")
+	}
+}
+
+// A config written before rollback_history (with keep_builds) still loads, and gets the default history.
+func TestKeepBuildsObsolete(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(f, []byte(Header+"\nport: 13305\nkeep_builds: 2\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	o := Defaults()
+	Load(o, f)
+	if o.RollbackHistory != 5 || o.Port != 13305 {
+		t.Fatalf("rollback_history %d, port %d", o.RollbackHistory, o.Port)
+	}
+}
+
+// Slots: the memory counts every slot's context; one slot (or none set) is one.
+func TestSlots(t *testing.T) {
+	o := ModelOptions{Ctx: 32768, Slots: 4}
+	if o.TotalCtx() != 131072 || o.SlotCount() != 4 {
+		t.Fatalf("4 slots: %d", o.TotalCtx())
+	}
+	o.Slots = 0
+	if o.TotalCtx() != 32768 || o.SlotCount() != 1 {
+		t.Fatalf("no slots set: %d", o.TotalCtx())
 	}
 }

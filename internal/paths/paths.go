@@ -32,7 +32,10 @@ const (
 	// ApplyMark is written while models --apply runs (its process id): llm-helper loads no model until it is gone, so
 	// Lemonade is not busy loading the default model while apply registers models and routers.
 	ApplyMark = "/run/llm-provision-models-apply"
-	BinPath      = "/usr/local/sbin/llm-provision"
-	ConfigFile   = "/etc/llm-provision/config.yaml"
-	LogPath      = "/var/log/llm-provisioner.log"
+	// HelperBusy is written while llm-helper loads models (its process id): a test that starts then waits until it
+	// is gone, so the helper's loads do not land in the test (models.WaitHelperIdle).
+	HelperBusy = "/run/llm-provision-helper-busy"
+	BinPath    = "/usr/local/sbin/llm-provision"
+	ConfigFile = "/etc/llm-provision/config.yaml"
+	LogPath    = "/var/log/llm-provisioner.log"
 )

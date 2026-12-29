@@ -15,6 +15,7 @@ import (
 	"llm-provisioner/internal/services/comfyui"
 	"llm-provisioner/internal/services/dsh"
 	"llm-provisioner/internal/services/harden"
+	"llm-provisioner/internal/services/imagemcp"
 	"llm-provisioner/internal/services/lemonade"
 	"llm-provisioner/internal/services/llamacpp"
 	"llm-provisioner/internal/services/npu"
@@ -62,6 +63,7 @@ func Summary(e *env.Env) {
 	fmt.Printf("  External GPU:       %v (first GPU: %s)\n", e.HW.HaveDGPU, e.O.GPUFirst)
 	fmt.Printf("  Firewall / ssh:     %v / %v\n", e.O.Firewall, e.O.SSHHarden)
 	fmt.Printf("  Optional:           vLLM %v, ComfyUI %v, dsh %v (port %d), NPU %v, earlyoom %v, zram %v\n", e.O.VLLM, e.O.ComfyUI, e.O.DSH, e.O.DSHPort, e.O.NPU, e.O.EarlyOOM, e.O.Zram)
+	fmt.Printf("  Engines:            %s\n", sys.OrStr(strings.Join(e.O.Engines, ", "), "none"))
 }
 
 // Apply sets up the system from the settings: what the settings changed and the parts that are missing. Parts that
@@ -95,8 +97,12 @@ func Apply(e *env.Env) {
 	lemonade.Configure(e)
 	npu.Install(e)
 	vllm.Install(e)
+	lemonade.SetupEngines(e)
 	if e.O.ComfyUI {
 		comfyui.Install(e)
+		imagemcp.Install(e) // llm-image-mcp.service: rewritten and restarted (new binary, port, key)
+	} else {
+		imagemcp.Remove(e) // nothing when the unit is not there
 	}
 	if e.O.DSH {
 		dsh.Install(e)
@@ -141,8 +147,12 @@ func Update(e *env.Env) {
 	tools.Install(e)
 	vllm.Install(e) // the backend version Lemonade pins
 	npu.Install(e)
+	lemonade.SetupEngines(e) // the engine images Lemonade pins
 	if e.O.ComfyUI {
 		comfyui.Install(e) // git pull + pip upgrade
+		imagemcp.Install(e)
+	} else {
+		imagemcp.Remove(e)
 	}
 	if e.O.DSH {
 		dsh.Install(e) // newest Node.js 24 and dsh release

@@ -59,7 +59,7 @@ npu: false
 # Second disk. Without one, everything stays on the system disk. With one, it is
 # mounted at data_mount and holds two folders: models (extra models folder of
 # Lemonade) and containers (podman storage). Nothing is moved off the system disk.
-# The disk can be added at install time or later (then run: sudo llm-provision storage).
+# The disk can be added at install time or later (then: sudo llm-provision setup, Storage).
 #   none                    do not use a second disk
 #   auto                    use the one other disk (stops if there are several)
 #   /dev/disk/by-id/...     use exactly this disk
@@ -94,8 +94,8 @@ listen: "lan"
 # API port. Clients use http://<host>:<port>/api/v1
 port: 13305
 
-# Extra networks allowed through the firewall (only used by --firewall).
-# "auto" = detect the LAN; or a comma list: "192.168.1.0/24,192.168.100.0/24".
+# Extra networks allowed through the firewall (only used with firewall: true).
+# "auto" = detect the LAN; or a comma list: "192.168.1.0/24,10.0.0.0/24".
 lan_cidr: "auto"
 
 # Firewall (nftables): only the LAN may reach ssh, the Lemonade API and (when dsh is on) the dsh web UI.
@@ -128,8 +128,9 @@ llamacpp_ref: "latest"
 # or a list such as "gfx1151;gfx1201".
 hip_targets: "auto"
 
-# Old llama.cpp builds kept for `llm-provision rollback`.
-keep_builds: 2
+# How far `llm-provision rollback` can go back: this many llama.cpp builds, Lemonade
+# versions and copies of each configuration file are kept (the oldest are deleted).
+rollback_history: 5
 
 # Compile jobs. "auto" or a quoted number ("8").
 build_jobs: "auto"
@@ -152,9 +153,39 @@ comfyui_gpu: "auto"
 # PyTorch wheel index. Empty = https://download.pytorch.org/whl/rocm10.0
 comfyui_torch_index: ""
 
+# Port of the image MCP server (llm-image-mcp.service, runs with comfyui): MCP tools generate_image,
+# generate_video and list_models for the ComfyUI models, on the Lemonade listen address, same API key.
+image_mcp_port: 13307
+
 # vLLM: Lemonade's vLLM backend (vllm:rocm, about 10 GB). It serves Hugging Face models in their own
 # format (FP16, FP8, AWQ; not GGUF): the catalog entries with recipe: vllm. Experimental in Lemonade.
 vllm: false
+
+# Lemonade's optional engines. The container ones ("guest" backends, each in its own rootless podman container per
+# loaded model) run on Linux on the Strix Halo iGPU only (gfx1151, one GPU); loom and strata are experimental
+# native / Python backends; thenoise and sd-cpp run Lemonade's image and video models on either GPU. Setup Apply installs the listed ones (lemonade backends install), Update installs them
+# again (Lemonade's newest pin), and an engine taken off the list is removed (asked first).
+#   gufo      Gufo: model-specific Strix Halo kernels for a few models (Qwen3.8, Qwen4 35B-A3B, DeepSeek V4 Flash)
+#   halogen   Halogen: its own .hgn models (catalog entries lemonade-*-halogen)
+#   ds4       DS4 (DwarfStar): antirez's DeepSeek V4 / GLM-5.3 GGUFs (catalog entries lemonade-*-ds4)
+#   rocmfpx   ROCm FPX: llama.cpp fork with the ROCmFP4/FP6/FP8 formats (catalog entries lemonade-*-rocmfp4*)
+#   loom      Loom (loom:hrx, AMD): its own packages, .loom programs with their GGUF (catalog entries
+#             lemonade-*-loom). It takes the iGPU whenever there is one (Lemonade picks the Strix Halo first),
+#             so the external GPU is never used; its context is set by the package.
+#   strata    Strata (strata:rocm): expert-streaming engine for Lemonade's Qwen3.6-35B-A3B and Qwen3.8-Flash-Next
+#             builds only (catalog entries lemonade-*-strata; a split GGUF of ours cannot be registered for it).
+#             With the external GPU connected Lemonade installs its RX 9070 build (see KNOWN_ISSUES.md).
+#   nathanw   llama.cpp fork tuned for Vulkan on Strix Halo (any GGUF)
+#   halobox   Halo Box llama.cpp fork for ROCm on Strix Halo (any GGUF)
+#   thenoise  TheNoise: Lemonade's diffusion engine for image, image editing and video models from its registry
+#             (catalog entries with recipe: thenoise). Lemonade runs one TheNoise build for all its models, so they
+#             all use the same GPU; the iGPU uses TheNoise's gfx1151 build (downloaded on Apply).
+#   sd-cpp    stable-diffusion.cpp: image models from Lemonade's registry (catalog entries with recipe: sd-cpp);
+#             the GPU is chosen per model
+# A GGUF model can also run on an installed engine with its own files: ticking an engine under BENCH in the models
+# menu adds an engine row <engine>@<id> to model_catalog (see engine and base below), registered as
+# user.<engine>@<id>, for example user.gufo@unsloth-qwen4-35b.
+engines: []
 
 # DeepSeek Harness (dsh): a coding agent with a web UI, run as a service by the sudo user and
 # reachable on the LAN at http://<server>:<dsh_port>. Node.js 24 and dsh are installed in /opt;
@@ -164,7 +195,7 @@ dsh: false
 # Port of the dsh web UI.
 dsh_port: 3080
 
-# ---- Network hardening (only used with --firewall / --ssh-harden) -------------
+# ---- Network hardening (only used with firewall / ssh_harden) ----------------
 
 # Extra users that may log in over ssh, comma separated. You (the sudo user)
 # are always included.
@@ -188,7 +219,7 @@ trusted_publishers:
 # Fields of an entry:
 #   id              the model's name: in the tool, in Lemonade (user.<id>) and in OpenCode
 #   description     shown in the menu
-#   type            chat (default) | stt (speech to text) | tts (voice) | embedding | rerank | audio
+#   type            chat (default) | stt (speech to text) | tts (voice) | embedding | rerank | audio | image | video
 #   family          the base model family (Qwen, DeepSeek, ...); abliterated and other builds of a model
 #                   belong to its family. The menu groups by type, then family.
 #   install         true = downloaded and set up in Lemonade; false = not installed
@@ -210,8 +241,9 @@ trusted_publishers:
 #   needs_dgpu      true = only with an external GPU
 #   native_ctx      the longest context the model supports (from its GGUF header)
 #   tested_ctx      the longest context that passed a real prompt on this kind of machine (missing = not tested)
-#   speed_tps       measured generation speed in tokens/s (llama-bench tg128, configured backend); missing = not
-#                   measured. speed_estimate: true marks a number that is an estimate.
+#   speed_tps       the catalog's generation speed in tokens/s, measured on this kind of machine; missing = not
+#                   measured, speed_estimate: true = an estimate. BENCH shows it until llm-provision bench has
+#                   measured the model here (bench: below), and the eval screen uses it to estimate eval times.
 #   rank            calculated from eval (1 is the best score, "=" a tie); missing = no eval result yet
 #   notes           shown in the help pane
 #   sampling        the maker's recommended sampling (temp, top_p, top_k, min_p,
@@ -219,26 +251,45 @@ trusted_publishers:
 #   sampling_override  your changes (models menu, SAMP): a value set here replaces the maker's
 #   backend         your backend choice (rocm | vulkan; models menu, BENCH); missing = the fastest one bench
 #                   measured, else options.backend
-#   bench           written by llm-provision bench (prompt / generation speed on ROCm and Vulkan, fastest)
+#   engine, base    an engine row: the id is <engine>@<base>; it runs the files of the model base on the engine
+#                   (see engines above; the iGPU only), registered as user.<engine>@<base>. It downloads nothing:
+#                   files, sizes and memory come from base. Its own fields: install, default, context_size,
+#                   options.slots, helpers, sampling_override and the results. Ticking an engine under BENCH in the
+#                   models menu adds it; removing base removes it. Example:
+#                     - id: gufo@unsloth-qwen4-35b
+#                       engine: gufo
+#                       base: unsloth-qwen4-35b
+#                       install: true
+#   bench           written by llm-provision bench through Lemonade's API: prompt / writing speed (4096-token
+#                   prompt, 128 written tokens), time to the first token with the prompt cached and prompt speed at
+#                   32768 tokens, on ROCm and Vulkan (an engine row: on its engine); fastest (ROCm or Vulkan)
 #   options         Lemonade load options: ctx (recommended context), backend (vulkan | rocm),
 #                   device (Vulkan0, ROCm0, "Vulkan0,Vulkan1"; empty = first GPU), args
-#                   (extra llama-server arguments; "-ngl all -fit off" is always added)
+#                   (extra llama-server arguments; "-ngl all -fit off" is always added), slots (SLOTS in the
+#                   models menu: requests answered at once, 1 to 8, each with the full context and its own KV
+#                   cache; Lemonade's parallel_requests, llama.cpp and Gufo)
 #   dgpu            optional: replaces options when an external GPU is present
 #   abilities       what the model does natively: vision, tts, stt, image, tools (vision is also implied by mmproj).
 #                   A chat model without vision gets image requests routed to its vision helper (Lemonade router).
 #   helper          true = the recommended helper (tested as one); offered first in the HELPER menu. Only one.
 #   helpers         a chat model's helpers (HELPER in the models menu); a missing key = the default:
-#                     main    titles, summaries, subagent work: self (default: the model itself) or a chat model id
+#                     main    titles, summaries: self (default: the model itself) or a chat model id
+#                     agent   subagent and explore work (OpenCode's explore agent and helper subagent, DeepSeek
+#                             Harness subagents): self or a chat model id (default: the main helper)
 #                     vision  image requests when the model has no vision: a chat model id with vision, or none
-#                             (default: the smallest one set to install that runs next to it)
+#                             (default: the main helper when it has vision, else the recommended helper when it
+#                             has vision and fits, else the smallest one set to install that runs next to it)
 #                     voice   text to speech: a tts model id or none (default: the installed one)
 #                     stt     speech to text: an stt model id or none (default: the installed one)
-#                   Clients call the main helper as user.Helper; llm-helper points it at the loaded model's.
+#                   Clients call the main helper as user.Helper and the agent helper as user.Agent; llm-helper
+#                   points them at the loaded model's.
 #   default         true = the default chat model: loaded after every Lemonade start; OpenCode (llm-client) and
 #                   DeepSeek Harness start with it through the router user.Default. Only one ([D] in INST).
 #   pull            instead of source / hf: a Lemonade registry name; Lemonade downloads and runs the model itself
 #                   (speech models: kokoro-v1, Whisper-...). disk does not apply to these.
-#   recipe          for pull chat models of an optional backend: vllm (needs vllm: true) or flm (needs npu: true)
+#   recipe          for pull chat models of an optional backend: vllm (needs vllm: true), flm (needs npu: true), or
+#                   an engine (halogen, ds4, rocmfpx, loom, strata; needs it in engines); image and video models
+#                   of Lemonade's: thenoise or sd-cpp (needs it in engines)
 #   eval            written by llm-provision eval (date, score, ledger / plan / coding results, minutes;
 #                   mode: quick for the quick eval); the rank is calculated from the scores
 # Hugging Face token for gated repos: environment variable HF_TOKEN.
@@ -1188,6 +1239,249 @@ model_catalog:
     notes: 'Lemonade FastFlowLM model; it runs on the NPU, not the GPU (system memory, not the GPU memory limit). Not measured on this tool yet.'
     options:
       ctx: 32768
+  - id: lemonade-qwen3.8-flash-next-halogen
+    description: 'Qwen3.8-Flash-Next on Halogen (its own .hgn build, vision, tools): needs the halogen engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.8-Flash-Next-Halogen
+    recipe: halogen
+    size_gb: 121
+    ram_gib: 116
+    notes: 'Lemonade registry model for the Halogen engine (peonist-ai .hgn files, with n-gram table, drafter and vision tower), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB (Lemonade lists 34.4 GB as its least resident memory). Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-qwen4-35b-a3b-halogen
+    description: 'Qwen4-35B-A3B on Halogen (its own .hgn build, vision, tools): needs the halogen engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen4-35B-A3B-Halogen
+    recipe: halogen
+    size_gb: 41
+    ram_gib: 42
+    notes: 'Lemonade registry model for the Halogen engine (peonist-ai .hgn files), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-deepseek-v4-flash-iq2xxs-ds4
+    description: 'DeepSeek-V4-Flash IQ2_XXS on DS4 (with DSpark draft, tools): needs the ds4 engine (setup, Optional)'
+    type: chat
+    family: DeepSeek
+    install: false
+    pull: DeepSeek-V4-Flash-IQ2XXS-DS4
+    recipe: ds4
+    size_gb: 93
+    ram_gib: 91
+    notes: 'Lemonade registry model for the DS4 engine (antirez/deepseek-v4-gguf), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - tools
+  - id: lemonade-deepseek-v4-flash-hybrid-q2q4-ds4
+    description: 'DeepSeek-V4-Flash Hybrid Q2/Q4 on DS4: needs the ds4 engine (setup, Optional)'
+    type: chat
+    family: DeepSeek
+    install: false
+    pull: DeepSeek-V4-Flash-Hybrid-Q2Q4-DS4
+    recipe: ds4
+    size_gb: 98
+    ram_gib: 95
+    notes: 'Lemonade registry model for the DS4 engine (antirez/deepseek-v4-gguf), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+  - id: lemonade-deepseek-v4-flash-vision-iq2xxs-ds4
+    description: 'DeepSeek-V4-Flash Vision IQ2_XXS on DS4 (vision, DSpark draft, tools): needs the ds4 engine (setup, Optional)'
+    type: chat
+    family: DeepSeek
+    install: false
+    pull: DeepSeek-V4-Flash-Vision-IQ2XXS-DS4
+    recipe: ds4
+    size_gb: 93
+    ram_gib: 91
+    notes: 'Lemonade registry model for the DS4 engine (antirez/deepseek-v4-gguf, experimental vision), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-deepseek-v4-flash-vision-hybrid-q2q4-ds4
+    description: 'DeepSeek-V4-Flash Vision Hybrid Q2/Q4 on DS4 (vision): needs the ds4 engine (setup, Optional)'
+    type: chat
+    family: DeepSeek
+    install: false
+    pull: DeepSeek-V4-Flash-Vision-Hybrid-Q2Q4-DS4
+    recipe: ds4
+    size_gb: 98
+    ram_gib: 95
+    notes: 'Lemonade registry model for the DS4 engine (antirez/deepseek-v4-gguf, experimental vision), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+  - id: lemonade-glm-5.3-flash-q2-ds4
+    description: 'GLM-5.3-Flash Q2 on DS4: needs the ds4 engine (setup, Optional)'
+    type: chat
+    family: GLM
+    install: false
+    pull: GLM-5.3-Flash-Q2-DS4
+    recipe: ds4
+    size_gb: 97
+    ram_gib: 94
+    notes: 'Lemonade registry model for the DS4 engine (antirez/glm-5.3-flash-gguf), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+  - id: lemonade-qwen3.8-27b-rocmfp4-strix-mtp
+    description: 'Qwen3.8-27B ROCmFP4 with MTP draft on ROCm FPX (vision, tools): needs the rocmfpx engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.8-27B-ROCmFP4-STRIX-MTP
+    recipe: rocmfpx
+    size_gb: 18
+    ram_gib: 21
+    notes: 'Lemonade registry model for the ROCm FPX engine (kingjones777, ROCmFP4 weights only that engine reads), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-gemma-4-26b-a4b-it-rocmfp4
+    description: 'Gemma-4-26B-A4B ROCmFP4 on ROCm FPX (vision, tools): needs the rocmfpx engine (setup, Optional)'
+    type: chat
+    family: Gemma
+    install: false
+    pull: Gemma-4-26B-A4B-it-ROCmFP4
+    recipe: rocmfpx
+    size_gb: 15
+    ram_gib: 18
+    notes: 'Lemonade registry model for the ROCm FPX engine (kingjones777, ROCmFP4 weights only that engine reads), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-qwen3.6-35b-a3b-rocmfp4-mtp
+    description: 'Qwen3.6-35B-A3B ROCmFP4 with MTP on ROCm FPX (vision, tools): needs the rocmfpx engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.6-35B-A3B-ROCmFP4-MTP
+    recipe: rocmfpx
+    size_gb: 22
+    ram_gib: 25
+    notes: 'Lemonade registry model for the ROCm FPX engine (plunderstruck, ROCmFP4 weights only that engine reads), downloaded and run by Lemonade in a container on the iGPU only. ram_gib is the file size plus 4 GiB. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-qwen4-35b-a3b-ud-q4_k_xl-loom
+    description: 'Qwen4-35B-A3B UD-Q4_K_XL on Loom (its own package, MTP, vision, tools): needs the loom engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen4-35B-A3B-UD-Q4_K_XL-Loom
+    recipe: loom
+    size_gb: 40
+    ram_gib: 41
+    notes: 'Lemonade registry model for the Loom engine (loom-fun/Qwen4-35B-A3B-UD-Q4_K_XL-loom: .loom programs and the unmodified GGUF, from a pinned Hugging Face revision), downloaded and run by Lemonade on the iGPU only. ram_gib is the file size plus 4 GiB. The context is the package preset''s (Loom takes no ctx_size); options.ctx is only the memory check''s. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-qwen4-35b-a3b-ud-q8_k_xl-loom
+    description: 'Qwen4-35B-A3B UD-Q8_K_XL on Loom (its own package, MTP, vision, tools): needs the loom engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen4-35B-A3B-UD-Q8_K_XL-Loom
+    recipe: loom
+    size_gb: 66
+    ram_gib: 65
+    notes: 'Lemonade registry model for the Loom engine (loom-fun/unsloth-Qwen4-35B-A3B-UD-Q8_K_XL-loom: .loom programs and the unmodified GGUF, from a pinned Hugging Face revision), downloaded and run by Lemonade on the iGPU only. ram_gib is the file size plus 4 GiB. The context is the package preset''s (Loom takes no ctx_size); options.ctx is only the memory check''s. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-lfm2.5-24b-a2b-loom
+    description: 'LFM2.5-24B-A2B on Loom (its own package, tools): needs the loom engine (setup, Optional)'
+    type: chat
+    family: LFM
+    install: false
+    pull: LFM2.5-24B-A2B-Loom
+    recipe: loom
+    size_gb: 15
+    ram_gib: 18
+    notes: 'Lemonade registry model for the Loom engine (loom-fun/ggml-org-LFM2.5-24B-A2B-loom: .loom programs and the unmodified GGUF, from a pinned Hugging Face revision), downloaded and run by Lemonade on the iGPU only. ram_gib is the file size plus 4 GiB. The context is the package preset''s (Loom takes no ctx_size); options.ctx is only the memory check''s. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - tools
+  - id: lemonade-qwen3.5-4b-loom
+    description: 'Qwen3.5-4B on Loom (its own package, vision, tools): needs the loom engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.5-4B-Loom
+    recipe: loom
+    size_gb: 5
+    ram_gib: 8
+    notes: 'Lemonade registry model for the Loom engine (loom-fun/unsloth-Qwen3.5-4B-loom: .loom programs and the unmodified GGUF, from a pinned Hugging Face revision), downloaded and run by Lemonade on the iGPU only. ram_gib is the file size plus 4 GiB. The context is the package preset''s (Loom takes no ctx_size); options.ctx is only the memory check''s. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - vision
+      - tools
+  - id: lemonade-qwen3-coder-30b-a3b-instruct-loom
+    description: 'Qwen3-Coder-30B-A3B-Instruct on Loom (its own package, tools; no thinking): needs the loom engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3-Coder-30B-A3B-Instruct-Loom
+    recipe: loom
+    size_gb: 19
+    ram_gib: 23
+    notes: 'Lemonade registry model for the Loom engine, downloaded and run by Lemonade on the iGPU (Lemonade 2026.52: Loom has no device choice). An agent-helper candidate: the llama.cpp UD-Q3_K_XL build scored 73 on the helper bench (no thinking). ram_gib is the file size plus 4 GiB. The context is the package preset''s (Loom takes no ctx_size); options.ctx is only the memory check''s.'
+    options:
+      ctx: 65536
+    abilities:
+      - tools
+  - id: lemonade-qwen3.8-flash-next-unsloth-ud-q4_k_xl-strata
+    description: 'Qwen3.8-Flash-Next UD-Q4_K_XL on Strata (experts streamed from the SSD, tools): needs the strata engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.8-Flash-Next-Unsloth-UD-Q4_K_XL-Strata
+    recipe: strata
+    size_gb: 112
+    ram_gib: 108
+    notes: 'Lemonade registry model for the Strata engine (the four unsloth/Qwen3.8-Flash-Next-GGUF UD-Q4_K_XL files, downloaded by Lemonade into its own cache: Lemonade refuses our split copy for Strata). The first load packs the model in Lemonade''s cache and downloads a 5 GB MTP draft. ram_gib is the file size plus 4 GiB (Lemonade lists 48 GB as its least resident memory). Experimental. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - tools
+  - id: lemonade-qwen3.6-35b-a3b-strata
+    description: 'Qwen3.6-35B-A3B UD-Q4_K_XL on Strata (MTP, tools): needs the strata engine (setup, Optional)'
+    type: chat
+    family: Qwen
+    install: false
+    pull: Qwen3.6-35B-A3B-Strata
+    recipe: strata
+    size_gb: 23
+    ram_gib: 34
+    notes: 'Lemonade registry model for the Strata engine (unsloth/Qwen3.6-35B-A3B-MTP-GGUF UD-Q4_K_XL), downloaded and run by Lemonade. ram_gib is Lemonade''s least resident memory (32 GB, more than the 22.9 GB file) plus 4 GiB. Experimental. Not measured on this tool yet.'
+    options:
+      ctx: 65536
+    abilities:
+      - tools
   - id: lemonade-kokoro-v1
     description: 'Kokoro v1: voice (text to speech), served by Lemonade (/api/v1/audio/speech, MCP lemonade_text_to_speech)'
     type: tts
@@ -1206,3 +1500,201 @@ model_catalog:
     size_gb: 2
     ram_gib: 3
     notes: 'Lemonade registry model (recipe whispercpp), downloaded and run by Lemonade itself. Loaded on demand when called; it does not use a chat slot.'
+  # ---- Image and video models ---------------------------------------------------------------------------------
+  # ComfyUI models (recipe: comfyui): the tool downloads hf.files into ComfyUI's model folders (dir = the ComfyUI
+  # folder; a file two models share is downloaded once) and writes the built-in workflow with these files. ram_gib is
+  # the GPU memory the image model is expected to need (estimate until llm-provision bench measures it).
+  - id: comfy-org-z-image-turbo
+    description: 'Z-Image Turbo (Tongyi, 6B, Apache 2.0) in ComfyUI: fast photorealistic images, good with text in the image; 8 steps'
+    type: image
+    family: Z-Image
+    install: false
+    recipe: comfyui
+    workflow: z-image-turbo
+    hf:
+      files:
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: diffusion_models, include: [split_files/diffusion_models/z_image_turbo_bf16.safetensors]}
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: text_encoders, include: [split_files/text_encoders/qwen_3_4b.safetensors]}
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: vae, include: [split_files/vae/ae.safetensors]}
+      expose: []
+    size_gb: 21
+    ram_gib: 15
+    generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
+    notes: 'Files and settings from ComfyUI''s own template (image_z_image_turbo: res_multistep, simple, shift 3, cfg 1). bf16 diffusion model (12 GB); comfy-org-z-image-turbo-int8 is the int8 build.'
+  - id: comfy-org-z-image-turbo-int8
+    description: 'Z-Image Turbo int8 (int8_convrot diffusion model, fp8 text encoder) in ComfyUI: half the size and memory of the bf16 build'
+    type: image
+    family: Z-Image
+    install: false
+    recipe: comfyui
+    workflow: z-image-turbo
+    hf:
+      files:
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: diffusion_models, include: [split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors]}
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: text_encoders, include: [split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors]}
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: vae, include: [split_files/vae/ae.safetensors]}
+      expose: []
+    size_gb: 12
+    ram_gib: 9
+    generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
+    notes: 'Files from ComfyUI''s own template (image_z_image_turbo_int8); the same settings as the bf16 build. ComfyUI #15084 (black images from int8_convrot diffusion models on gfx1201) is closed; tested with ComfyUI 0.50: normal images on the RX 9070 XT (5.1 s per image, bf16 7.1 s) and the iGPU (18.2 s).'
+  - id: comfy-org-z-image-turbo-heretic
+    description: 'Z-Image Turbo in ComfyUI with an abliterated text encoder (qwen3-4b-heretic): fewer refused prompts; same image model'
+    type: image
+    family: Z-Image
+    install: false
+    recipe: comfyui
+    workflow: z-image-turbo
+    hf:
+      files:
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: diffusion_models, include: [split_files/diffusion_models/z_image_turbo_bf16.safetensors]}
+        - {repo: DreamFast/qwen3-4b-heretic, dir: text_encoders, include: [comfyui/qwen3-4b-heretic.safetensors]}
+        - {repo: Comfy-Org/Z-Image-Turbo, dir: vae, include: [split_files/vae/ae.safetensors]}
+      expose: []
+    size_gb: 21
+    ram_gib: 15
+    generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
+    notes: 'The refusals of an image model are in its text encoder (a small chat model); DreamFast/qwen3-4b-heretic is Qwen3-4B abliterated with Heretic, made as a drop-in encoder for Z-Image and FLUX.2 Klein 4B. The diffusion model and VAE are the ones of comfy-org-z-image-turbo (downloaded once).'
+  - id: comfy-org-flux2-klein-4b
+    description: 'FLUX.2 [klein] 4B distilled (Black Forest Labs, Apache 2.0) in ComfyUI: fast images in 4 steps'
+    type: image
+    family: FLUX
+    install: false
+    recipe: comfyui
+    workflow: flux2-klein
+    hf:
+      files:
+        - {repo: Comfy-Org/Flux-2-Klein-4B, dir: diffusion_models, include: [split_files/diffusion_models/flux-2-klein-4b.safetensors]}
+        - {repo: Comfy-Org/Flux-2-Klein-4B, dir: text_encoders, include: [split_files/text_encoders/qwen_3_4b.safetensors]}
+        - {repo: Comfy-Org/Flux-2-Klein-4B, dir: vae, include: [split_files/vae/flux2-vae.safetensors]}
+      expose: []
+    size_gb: 17
+    ram_gib: 11
+    generation: {width: 1024, height: 1024, steps: 4, cfg: 1}
+    notes: 'Files and settings from ComfyUI''s own template (image_flux2_klein_text_to_image, distilled: euler, Flux2Scheduler 4 steps, cfg 1). Its text encoder is the same file as Z-Image Turbo''s (same hash).'
+  - id: comfy-org-flux2-klein-4b-heretic
+    description: 'FLUX.2 [klein] 4B in ComfyUI with an abliterated text encoder (qwen3-4b-heretic): fewer refused prompts; same image model'
+    type: image
+    family: FLUX
+    install: false
+    recipe: comfyui
+    workflow: flux2-klein
+    hf:
+      files:
+        - {repo: Comfy-Org/Flux-2-Klein-4B, dir: diffusion_models, include: [split_files/diffusion_models/flux-2-klein-4b.safetensors]}
+        - {repo: DreamFast/qwen3-4b-heretic, dir: text_encoders, include: [comfyui/qwen3-4b-heretic.safetensors]}
+        - {repo: Comfy-Org/Flux-2-Klein-4B, dir: vae, include: [split_files/vae/flux2-vae.safetensors]}
+      expose: []
+    size_gb: 17
+    ram_gib: 11
+    generation: {width: 1024, height: 1024, steps: 4, cfg: 1}
+    notes: 'As comfy-org-flux2-klein-4b with DreamFast/qwen3-4b-heretic as the text encoder (shared with comfy-org-z-image-turbo-heretic).'
+  - id: comfy-org-wan2.2-ti2v-5b
+    description: 'Wan 2.2 TI2V 5B (Alibaba, Apache 2.0) in ComfyUI: text to video, 720p, 24 fps'
+    type: video
+    family: Wan
+    install: false
+    recipe: comfyui
+    workflow: wan22-5b
+    hf:
+      files:
+        - {repo: Comfy-Org/Wan_2.2_ComfyUI_Repackaged, dir: diffusion_models, include: [split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors]}
+        - {repo: Comfy-Org/Wan_2.1_ComfyUI_repackaged, dir: text_encoders, include: [split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors]}
+        - {repo: Comfy-Org/Wan_2.2_ComfyUI_Repackaged, dir: vae, include: [split_files/vae/wan2.2_vae.safetensors]}
+      expose: []
+    size_gb: 19
+    ram_gib: 15
+    generation: {width: 1280, height: 704, steps: 20, cfg: 5, frames: 49, fps: 24, negative: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'}
+    notes: 'Files and settings from ComfyUI''s own template (video_wan2_2_5B_ti2v without a start image: uni_pc, simple, shift 8, 20 steps, cfg 5, its Chinese negative prompt). The template makes 121 frames (5 s); the default here is 49 (2 s) to keep a clip in minutes; a request can ask for more. The VAE decodes in tiles (VAEDecodeTiled 512 px, 32 frames): the template''s VAEDecode asked for 18.6 GiB at 1280x704x49 and ran out of memory on the 16 GB RX 9070 XT.'
+  # Lemonade's image engines (setup, Optional: TheNoise, stable-diffusion.cpp): registry models Lemonade downloads and
+  # runs; its API (/api/v1/images/generations, /videos) and MCP server serve them.
+  - id: lemonade-z-image-turbo-thenoise
+    description: 'Z-Image Turbo on TheNoise (Lemonade''s diffusion engine): needs the thenoise engine (setup, Optional)'
+    type: image
+    family: Z-Image
+    install: false
+    pull: Z-Image-Turbo-TheNoise
+    recipe: thenoise
+    size_gb: 21
+    ram_gib: 15
+    notes: 'Lemonade registry model; the same files as comfy-org-z-image-turbo, in Lemonade''s own cache. Defaults: 1024x1024, 8 steps, cfg 1.'
+  - id: lemonade-flux2-klein-4b-thenoise
+    description: 'FLUX.2 [klein] 4B on TheNoise (images and editing): needs the thenoise engine (setup, Optional)'
+    type: image
+    family: FLUX
+    install: false
+    pull: Flux-2-Klein-4B-TheNoise
+    recipe: thenoise
+    size_gb: 17
+    ram_gib: 11
+    notes: 'Lemonade registry model. Defaults: 1024x1024, 4 steps, cfg 1.'
+  - id: lemonade-qwen-image-2.1-turbo-thenoise
+    description: 'Qwen-Image 2.1 Turbo INT8 on TheNoise (images and editing, strong text rendering): needs the thenoise engine (setup, Optional)'
+    type: image
+    family: Qwen-Image
+    install: false
+    pull: Qwen-Image-2.1-Turbo-INT8
+    recipe: thenoise
+    size_gb: 17
+    ram_gib: 18
+    notes: 'Lemonade registry model (int8_convrot files). Defaults: 1440x1440, 8 steps, cfg 1.'
+  - id: lemonade-krea-2-turbo-thenoise
+    description: 'Krea 2 Turbo on TheNoise (images and editing): needs the thenoise engine (setup, Optional)'
+    type: image
+    family: Krea
+    install: false
+    pull: Krea-2-Turbo
+    recipe: thenoise
+    size_gb: 35
+    ram_gib: 36
+    notes: 'Lemonade registry model (bf16). Defaults: 1024x1024, 8 steps, cfg 1.'
+  - id: lemonade-wan2.2-ti2v-5b-turbo-thenoise
+    description: 'Wan 2.2 TI2V 5B Turbo INT8 on TheNoise (text or image to video, 4 steps): needs the thenoise engine (setup, Optional)'
+    type: video
+    family: Wan
+    install: false
+    pull: Wan2.2-TI2V-5B-Turbo-INT8-TheNoise
+    recipe: thenoise
+    size_gb: 12
+    ram_gib: 14
+    notes: 'Lemonade registry model (FastWan distilled, int8_convrot). Defaults: 1280x704, 33 frames at 24 fps, 4 steps. Out of memory on the 16 GB RX 9070 XT, and with the RX 9070 XT connected Lemonade installs TheNoise''s gfx120X build, which has no iGPU kernels: there use comfy-org-wan2.2-ti2v-5b (93 s per clip on the RX 9070 XT).'
+  - id: lemonade-ltx-2.5-22b-thenoise
+    description: 'LTX 2.5 22B distilled INT8 on TheNoise (video with sound): needs the thenoise engine (setup, Optional)'
+    type: video
+    family: LTX
+    install: false
+    pull: LTX-2.5-22B-Distilled-INT8-TheNoise
+    recipe: thenoise
+    size_gb: 40
+    ram_gib: 44
+    notes: 'Lemonade registry model (int8_convrot, Gemma 4 12B text encoder, audio VAE). Defaults: 768x512, 33 frames at 24 fps, 8 steps. Too big for the 16 GB external GPU: the iGPU.'
+  - id: lemonade-z-image-turbo-sdcpp
+    description: 'Z-Image Turbo on stable-diffusion.cpp (Lemonade''s sd-cpp): needs the sd-cpp engine (setup, Optional)'
+    type: image
+    family: Z-Image
+    install: false
+    pull: Z-Image-Turbo
+    recipe: sd-cpp
+    size_gb: 21
+    ram_gib: 15
+    notes: 'Lemonade registry model; the same files as comfy-org-z-image-turbo. Defaults: 1024x1024, 9 steps, cfg 1.'
+  - id: lemonade-flux2-klein-4b-sdcpp
+    description: 'FLUX.2 [klein] 4B on stable-diffusion.cpp: needs the sd-cpp engine (setup, Optional)'
+    type: image
+    family: FLUX
+    install: false
+    pull: Flux-2-Klein-4B
+    recipe: sd-cpp
+    size_gb: 17
+    ram_gib: 11
+    notes: 'Lemonade registry model. Defaults: 1024x1024, 4 steps, cfg 1.'
+  - id: lemonade-qwen-image-2512-sdcpp
+    description: 'Qwen-Image 2512 GGUF Q5_0 on stable-diffusion.cpp (20B image model in GGUF): needs the sd-cpp engine (setup, Optional)'
+    type: image
+    family: Qwen-Image
+    install: false
+    pull: Qwen-Image-2512-GGUF
+    recipe: sd-cpp
+    size_gb: 20
+    ram_gib: 22
+    notes: 'Lemonade registry model (unsloth Q5_0, Qwen2.5-VL-7B Q4_K_XL text encoder; Lemonade runs it with --diffusion-fa --offload-to-cpu). Defaults: 512x512, 20 steps, cfg 2.5.'

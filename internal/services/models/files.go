@@ -18,6 +18,7 @@ import (
 	"llm-provisioner/internal/config"
 	"llm-provisioner/internal/env"
 	"llm-provisioner/internal/paths"
+	"llm-provisioner/internal/services/comfyui"
 	"llm-provisioner/internal/services/lemonade"
 	"llm-provisioner/internal/storage"
 	"llm-provisioner/internal/sys"
@@ -43,6 +44,15 @@ func root(e *env.Env, disk string) (string, error) {
 		return storage.ModelsDir(e), nil
 	}
 	return "", fmt.Errorf("disk must be system or data (got %q)", disk)
+}
+
+// rootOf is the folder a model's files go into on a disk: ComfyUI's model folders for a ComfyUI model, else the
+// disk's models folder.
+func rootOf(e *env.Env, m config.Model, disk string) (string, error) {
+	if m.Comfy() {
+		return comfyui.ModelsRoot(e, disk)
+	}
+	return root(e, disk)
 }
 
 // name is the model's name in Lemonade (registered as user.<name>): the catalog id, for every model this tool
@@ -224,6 +234,9 @@ func planFiles(e *env.Env, m config.Model, r string) (fileplan, error) {
 		sort.Strings(mains)
 		p.main = mains[0]
 	}
+	if p.main == "" && m.Comfy() && len(p.files) > 0 { // ComfyUI: no Lemonade entry, the first file stands for the model
+		p.main = p.files[0].dest
+	}
 	if p.main == "" {
 		return p, fmt.Errorf("no main model file found (check hf.expose)")
 	}
@@ -308,7 +321,7 @@ func usedByOthers(e *env.Env, id string) map[string]bool {
 // fails removes the new copies (the old files stay registered and recorded).
 func placeModel(e *env.Env, m config.Model) (err error) {
 	want := diskOf(m)
-	r, err := root(e, want)
+	r, err := rootOf(e, m, want)
 	if err != nil {
 		return err
 	}
@@ -317,7 +330,7 @@ func placeModel(e *env.Env, m config.Model) (err error) {
 		return err
 	}
 	if d := recordedDisk(m.ID); d != "" { // registered under an older name: its folder follows the new name
-		if dr, err := root(e, d); err == nil {
+		if dr, err := rootOf(e, m, d); err == nil && !m.Comfy() {
 			moveToNewName(e, m, dr)
 		}
 	}
@@ -325,7 +338,7 @@ func placeModel(e *env.Env, m config.Model) (err error) {
 	oldFiles := recordedFiles(m.ID)
 	var oldRoot string
 	if old != "" && old != want {
-		if oldRoot, err = root(e, old); err != nil {
+		if oldRoot, err = rootOf(e, m, old); err != nil {
 			return fmt.Errorf("it is recorded on the %s disk, which is not set up: %v", old, err)
 		}
 		sys.Info("[%s] moving from the %s disk to the %s disk", m.ID, old, want)
@@ -412,6 +425,9 @@ func withPart(files []string) []string {
 
 // register tells Lemonade where the files are (registers or updates user.<name>).
 func register(e *env.Env, m config.Model, p fileplan) error {
+	if m.Comfy() {
+		return writeWorkflow(e, m)
+	}
 	cp := map[string]string{"main": p.main}
 	body := map[string]any{"model_name": "user." + name(m), "recipe": "llamacpp", "source": "local_path", "checkpoints": cp}
 	if p.mmproj != "" {
@@ -467,9 +483,18 @@ func recordedPlan(e *env.Env, m config.Model) (fileplan, bool) {
 // registered again from its recorded files. done = false: its files are not all there (or not known), so it is
 // placed like a new install (placeModel).
 func keepModel(e *env.Env, m config.Model, list []lemonade.Model) (done bool, err error) {
-	r, err := root(e, diskOf(m))
+	r, err := rootOf(e, m, diskOf(m))
 	if err != nil {
 		return false, err
+	}
+	if m.Comfy() { // no Lemonade entry: its files and its workflow
+		for _, f := range recordedFiles(m.ID) {
+			if !strings.HasSuffix(f, ".part") && !sys.FileExists(f) && !e.O.DryRun {
+				sys.Warn("[%s] %s is missing: downloading the model's missing files", m.ID, f)
+				return false, nil
+			}
+		}
+		return true, writeWorkflow(e, m)
 	}
 	p, ok := recordedPlan(e, m)
 	if !ok {
@@ -554,12 +579,35 @@ func removeModel(e *env.Env, m config.Model) {
 		removePulled(e, m)
 		return
 	}
+	if m.IsRow() { // only the Lemonade entry: the files belong to its base
+		if e.O.DryRun {
+			sys.Dry("lemonade delete %s", lemonadeID(m))
+		} else if err := lemonade.CLI("delete", lemonadeID(m)); err != nil {
+			sys.Warn("[%s] Lemonade did not delete %s (%v)", m.ID, lemonadeID(m), err)
+			return
+		}
+		if !e.O.DryRun {
+			forget(m.ID)
+		}
+		sys.OK("[%s] removed from Lemonade (the files stay with %s)", m.ID, m.Base)
+		return
+	}
 	d := recordedDisk(m.ID)
-	r, err := root(e, d)
+	r, err := rootOf(e, m, d)
 	if err != nil {
 		sys.Warn("[%s] %v; files not removed", m.ID, err)
 		return
 	}
+	if m.Comfy() { // no Lemonade entry: the workflow and the files no other model uses
+		comfyui.RemoveWorkflow(e, m.ID)
+		removeFiles(e, m.ID, recordedFiles(m.ID), r)
+		if !e.O.DryRun {
+			forget(m.ID)
+		}
+		sys.OK("[%s] removed from ComfyUI's folders on the %s disk", m.ID, d)
+		return
+	}
+	removeOldEngineEntries(e, m)
 	if e.O.DryRun {
 		sys.Dry("lemonade delete %s", registeredName(m))
 	} else if err := lemonade.CLI("delete", registeredName(m)); err != nil {
@@ -572,11 +620,15 @@ func removeModel(e *env.Env, m config.Model) {
 	sys.OK("[%s] removed from the %s disk", m.ID, d)
 }
 
-// toRemove lists installed models (state) that are set to install: false.
+// toRemove lists installed models (state) that are set to install: false, and the engine rows of a base that is
+// (or that is no longer in the catalog's install list).
 func toRemove(e *env.Env) []config.Model {
 	var l []config.Model
 	for _, m := range e.O.Catalog {
-		if !m.Install && recordedDisk(m.ID) != "" {
+		if recordedDisk(m.ID) == "" {
+			continue
+		}
+		if b, _ := baseOf(e.O.Catalog, m); !m.Install || (m.IsRow() && !b.Install) {
 			l = append(l, m)
 		}
 	}

@@ -16,11 +16,15 @@ import (
 	"llm-provisioner/internal/hw"
 	"llm-provisioner/internal/paths"
 	"llm-provisioner/internal/platform"
+	"llm-provisioner/internal/rollback"
+	"llm-provisioner/internal/services/comfyui"
 	"llm-provisioner/internal/services/dsh"
+	"llm-provisioner/internal/services/imagemcp"
 	"llm-provisioner/internal/services/lemonade"
 	"llm-provisioner/internal/services/models"
 	"llm-provisioner/internal/services/verify"
 	"llm-provisioner/internal/setup"
+	"llm-provisioner/internal/status"
 	"llm-provisioner/internal/sys"
 )
 
@@ -36,17 +40,30 @@ func usage() {
   sudo llm-provision models      Choose, install, move and remove models (a menu), and update them.
   sudo llm-provision plan        Show what setup would set up. Changes nothing.
   sudo llm-provision key         Print the Lemonade API key (llm-client asks for it).
-  sudo llm-provision eval [--quick] [ID..]  Rank the installed chat models (or the given ones): a 50 KB ledger with
+  sudo llm-provision status      Live view (like top): GPUs, loaded models, what they are doing, hints, the lemond log.
+  sudo llm-provision rollback    Go back to an earlier llama.cpp build, Lemonade version (with its settings and
+                                 container engines) or copy of a configuration file (a menu). How many are kept:
+                                 rollback_history in the config file (default 5).
+  sudo llm-provision eval [--quick|--helper] [ID..]  Rank the installed chat models (or the given ones): a 50 KB ledger with
                                  20 planted errors, a 100 KB project plan with 34 planted issues, 10 Go tasks with
                                  hidden tests (two attempts). Writes each result into the config file (eval:); the
                                  ranks come from those results. --quick: the ledger and the first 3 Go tasks,
                                  16k thinking budget, at most 2 hours per model (score 50 ledger + 50 coding).
                                  The models menu starts it too (e, or Enter on EVAL).
+                                 --helper: the helper jobs instead (title, summary, code, bug, JSON, tool and
+                                 explore loops, vision) on the installed helpers or the given IDs, each where it
+                                 runs as a helper; score 0-100 into helper_eval: (EVAL shows it as e.g. 78h).
   sudo llm-provision perplexity [--test=hellaswag|winogrande|both] [ID..]  llama.cpp's llama-perplexity.
                                  Information only, not in the rank (config: perplexity:). Menu: p, or Enter on PPL.
-  sudo llm-provision bench [ID..]  llama-bench on ROCm and on Vulkan (4096-token prompt, 128 generated tokens);
-                                 the fastest backend (least time for 4096 + 512 tokens) becomes the model's
-                                 backend unless you chose one (config: bench:, backend:). Menu: b, or Enter on BENCH.
+  sudo llm-provision comfyui gpu igpu|egpu|auto  The GPU ComfyUI starts on (config: comfyui_gpu; models menu: i).
+                                 A model set to the other GPU moves ComfyUI there when it is asked for (a restart).
+  sudo llm-provision comfyui use igpu|egpu  Move ComfyUI to that GPU now, without changing the setting (a restart);
+                                 it stays there until a model asks for the other GPU, or the next boot.
+  sudo llm-provision bench [ID..]  Speed through Lemonade's API on every backend of the model (ROCm and Vulkan;
+                                 an engine row on its engine), after a warm-up request: a 4096-token prompt, the same prompt again (cached)
+                                 and a 32,768-token prompt, 128 written tokens each. The faster of ROCm and Vulkan
+                                 (least time for 4096 + 512 tokens) becomes the model's backend unless you chose
+                                 one (config: bench:, backend:). Menu: b, or Enter on BENCH.
 
 Without the menus (for scripts; the config file decides everything):
   sudo llm-provision setup --apply [--dry-run]     apply the config file
@@ -60,6 +77,39 @@ Without the menus (for scripts; the config file decides everything):
 
 OpenCode on a laptop: the separate llm-client program (llm-client --url http://<server>:13305).
 `, sys.Version, paths.BinPath, paths.ConfigFile)
+}
+
+// cmdRollback is `llm-provision rollback`: the history menu, then the restore of the entry picked (after a yes).
+func cmdRollback(e *env.Env) {
+	if !sys.IsTerminal(os.Stdin) || !sys.IsTerminal(os.Stdout) {
+		sys.Die("rollback needs a terminal for its menu")
+	}
+	sys.NeedRoot("rollback")
+	if p := models.EvalRunning(); p != "" {
+		sys.Die("eval, perplexity or bench is running (%s): roll back after it ends", p)
+	}
+	ent, err := rollback.Menu(e.O.RollbackHistory)
+	if err != nil {
+		sys.Die("rollback menu: %v", err)
+	}
+	if ent == nil {
+		fmt.Println("Nothing rolled back.")
+		return
+	}
+	what := ent.Kind + " " + ent.Label
+	if ent.Kind == rollback.KindConfig {
+		what = ent.Target + " as it was at " + ent.Label
+	}
+	sys.SetMode(false, false)
+	if !sys.Confirm("Go back to " + what + "?") {
+		fmt.Println("Nothing rolled back.")
+		return
+	}
+	msg, err := rollback.Restore(*ent)
+	if err != nil {
+		sys.Die("%v", err)
+	}
+	sys.OK("%s", msg)
 }
 
 // requireInstalled stops when install has not been run: the config file or the installed program is missing.
@@ -200,12 +250,14 @@ func main() {
 	}
 	config.MigrateIDs(o.ConfigFile, paths.EvalDir, dry) // once: model ids with the publisher
 	config.MigrateNamesToIDs(o.ConfigFile, dry)         // the Lemonade name is the id (lemonade_name removed)
+	config.MigrateEngineRows(o.ConfigFile, dry)         // engines: become engine rows, options.parallel slots
 	config.Load(o, o.ConfigFile)
 	if !dry {
 		models.FillKV(o) // kv_gib_per_100k of installed models from their GGUF header
 	}
 	config.ParseFlags(o, args)
 	config.Validate(o)
+	sys.KeepBackups = o.RollbackHistory // backups of the files the tool writes: the rollback history
 	sys.SetMode(o.DryRun, false)
 	cmd := "help"
 	if len(o.Positional) > 0 {
@@ -261,6 +313,16 @@ func main() {
 		models.HelperWatch(e)
 		return
 	}
+	if cmd == "image-mcp" { // internal: the start command of llm-image-mcp.service (runs as the comfyui user)
+		k, ok := os.LookupEnv("LEMONADE_API_KEY") // the unit's EnvironmentFile (the comfyui user cannot read it)
+		if !ok {
+			k = lemonade.APIKey()
+		}
+		if err := imagemcp.Serve(imagemcp.Addr(e), strings.Trim(k, `"'`)); err != nil {
+			sys.Die("image-mcp: %v", err)
+		}
+		return
+	}
 	requireInstalled(o)
 	e.OS = platform.Pick(o, e.HW)
 	switch cmd {
@@ -277,7 +339,11 @@ func main() {
 	case "eval":
 		e.HW.DetectAll()
 		sys.SetMode(o.DryRun, true)
-		eval.Run(e, o.Positional[1:], o.Quick)
+		if o.HelperEv {
+			eval.RunHelper(e, o.Positional[1:])
+		} else {
+			eval.Run(e, o.Positional[1:], o.Quick)
+		}
 	case "perplexity":
 		e.HW.DetectAll()
 		sys.SetMode(o.DryRun, true)
@@ -286,6 +352,33 @@ func main() {
 		e.HW.DetectAll()
 		sys.SetMode(o.DryRun, true)
 		eval.RunBench(e, o.Positional[1:])
+	case "status":
+		if !sys.IsTerminal(os.Stdin) || !sys.IsTerminal(os.Stdout) {
+			sys.Die("status needs a terminal for its live view")
+		}
+		sys.NeedRoot("status") // the API key file and the journal are root-only
+		status.Run(e)
+	case "rollback":
+		cmdRollback(e)
+	case "comfyui": // comfyui gpu igpu|egpu|auto: the setting; comfyui use igpu|egpu: for now (restart on demand)
+		sys.NeedRoot("comfyui")
+		if len(o.Positional) == 3 && o.Positional[1] == "use" && (o.Positional[2] == "igpu" || o.Positional[2] == "egpu") {
+			e.HW.DetectAll()
+			gpu, err := comfyui.UseGPU(e, o.Positional[2])
+			if err != nil {
+				sys.Die("%v", err)
+			}
+			sys.OK("ComfyUI runs on the %s (until a model asks for the other GPU, or the next boot)", gpu)
+			return
+		}
+		if len(o.Positional) != 3 || o.Positional[1] != "gpu" {
+			sys.Die("usage: sudo llm-provision comfyui gpu igpu|egpu|auto (the setting; now on: %s) or comfyui use igpu|egpu (for now)", comfyui.GPUNow(e))
+		}
+		which, err := comfyui.SwitchGPU(e, o.Positional[2])
+		if err != nil {
+			sys.Die("%v", err)
+		}
+		sys.OK("ComfyUI now runs on %s", which)
 	case "eval-rescore": // scores the saved eval answers again after an answer key changed
 		eval.Rescore(e)
 	case "key":

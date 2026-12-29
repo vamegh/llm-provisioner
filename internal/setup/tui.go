@@ -68,6 +68,7 @@ type field struct {
 	get    func(u *ui) string
 	set    func(u *ui, v string) string // returns a message when the value is refused
 	on     func(u *ui) *bool
+	flip   func(u *ui) // a check box whose value is not one bool (an entry of a list): Enter calls this instead
 	show   func(u *ui) bool
 	help   func(u *ui) string
 	step   int  // numbers: the change for ← / →
@@ -241,6 +242,32 @@ func check(key, label string, on func(u *ui) *bool, help func(u *ui) string) fie
 	return field{key: key, label: label, kind: kCheck, on: on, help: help}
 }
 
+// engineHelp explains the engines (setup, Optional).
+const engineHelp = "Lemonade's optional engines. The container engines (Gufo to llama.cpp Halo Box) each run in their own rootless podman container per loaded model, on the Strix Halo iGPU only (one GPU; the external GPU is not used). Loom and Strata are experimental native / Python backends that Lemonade runs directly. Ticked ones are installed on Apply (lemonade backends install pulls the image or release Lemonade pins) and installed again on Update (Lemonade's newest pin); an engine you untick is removed after asking. Their models and the engines per GGUF model are chosen in the models menu. Off by default."
+
+// imageHelp explains the image and video parts (setup, Optional).
+const imageHelp = "Image and video generation, three ways, all chosen per model in the models menu (Image and Video): ComfyUI (workflows; the tool downloads each model's files and installs a tested workflow; its models reach OpenCode and dsh through the tool's image MCP server), and Lemonade's own image engines TheNoise and stable-diffusion.cpp (Lemonade downloads and runs their models; Lemonade's API and MCP server serve them). llm-provision bench measures the seconds per image (or clip) on each and keeps the images. When ComfyUI and the helpers share the external GPU and do not both fit, llm-helper unloads the helpers while ComfyUI works and loads them again when it is idle."
+
+// engineCheck is the check box of one engine: it adds the engine to engines: or takes it off.
+func engineCheck(S *config.Settings, name, help string) field {
+	x, _ := config.EngineByName(name)
+	f := check("engines", "  "+x.Label, func(*ui) *bool { v := sys.ContainsStr(S.Engines, name); return &v }, func(*ui) string { return help + "\n\nLemonade backend: " + x.Backend + "." })
+	f.flip = func(*ui) { S.Engines = toggleEngine(S.Engines, name) }
+	return f
+}
+
+// toggleEngine adds or removes an engine, keeping EngineList's order.
+func toggleEngine(l []string, name string) []string {
+	on := !sys.ContainsStr(l, name)
+	var out []string
+	for _, n := range config.EngineNames() {
+		if (n == name && on) || (n != name && sys.ContainsStr(l, n)) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 func info(label string, get func(u *ui) string, help func(u *ui) string) field {
 	return field{label: label, kind: kInfo, get: get, help: help}
 }
@@ -394,9 +421,9 @@ func (u *ui) build() {
 				help: func(*ui) string {
 					return "auto: the iGPU plus the external GPU when one is used. Or a list such as gfx1151;gfx1201 (to build for a GPU that is not connected now)."
 				}},
-			{key: "keep_builds", label: "Old builds kept", kind: kNum, step: 1, get: func(*ui) string { return strconv.Itoa(S.KeepBuilds) }, set: numSet(&S.KeepBuilds, 0, 10, "old builds kept"), show: func(*ui) bool { return S.LlamaCpp == "source" },
+			{key: "rollback_history", label: "Rollback history", kind: kNum, step: 1, get: func(*ui) string { return strconv.Itoa(S.RollbackHistory) }, set: numSet(&S.RollbackHistory, 1, 20, "rollback history"),
 				help: func(*ui) string {
-					return "How many older llama.cpp builds stay in /opt (about 1 GB each)."
+					return "How far sudo llm-provision rollback can go back: this many llama.cpp builds (about 1 GB each, in /opt), Lemonade versions (with their settings) and copies of each configuration file are kept, the one in use included. The oldest are deleted when the limit is reached."
 				}},
 			{key: "build_jobs", label: "Build jobs", kind: kText, get: func(*ui) string { return S.BuildJobs }, set: textSet(&S.BuildJobs), show: func(*ui) bool { return S.LlamaCpp == "source" },
 				help: func(*ui) string {
@@ -407,8 +434,18 @@ func (u *ui) build() {
 			check("vllm", "vLLM", func(*ui) *bool { return &S.VLLM }, func(*ui) string {
 				return "vLLM: a second model engine, for Hugging Face models in their own format (FP16, FP8, AWQ; not GGUF). It installs Lemonade's vLLM backend (vllm:rocm, about 10 GB to download, 25 GB on disk); its models (marked \"on vLLM\") are chosen in the models menu and run behind the same Lemonade API. Experimental in Lemonade; tested by Lemonade on the Strix Halo iGPU."
 			}),
-			check("comfyui", "ComfyUI (images)", func(*ui) *bool { return &S.ComfyUI }, func(*ui) string {
-				return "ComfyUI: image generation. Installed with the official PyTorch ROCm wheels and the ComfyUI-GGUF node, as a service on 127.0.0.1:8188. Needs ROCm."
+			info("Engines", func(*ui) string { return "Lemonade's engines (iGPU only, see each)" }, func(*ui) string { return engineHelp }),
+			engineCheck(S, "gufo", "Gufo: model-specific Strix Halo kernels for a few models: Qwen3.8 27B and Flash-Next, Qwen4 35B-A3B, DeepSeek V4 Flash (and NemoChonk Nano, Inkling 2 Mini). Runs these GGUF models of the catalog as user.gufo@<id> (BENCH in the models menu); Lemonade's own Gufo builds are not added (the same GGUFs run here)."),
+			engineCheck(S, "halogen", "Halogen (Peonist, proprietary EULA, free to use): an engine with kernels built for each model, on its own .hgn files. Its two models in the models menu need it: Qwen3.8-Flash-Next (121 GB) and Qwen4-35B-A3B (41 GB). Needs Linux 6.18.4 or newer with CONFIG_HSA_AMD_SVM (Lemonade checks it)."),
+			engineCheck(S, "ds4", "DS4 (DwarfStar, antirez): a DeepSeek V4 engine that streams weights from the SSD when they do not fit. It runs only its own GGUFs: the DeepSeek V4 Flash and GLM-5.3-Flash builds in the models menu that fit the iGPU (91-95 GiB) need it."),
+			engineCheck(S, "rocmfpx", "ROCm FPX: a llama.cpp fork with the ROCmFP4 / FP6 / FP8 weight formats and MTP drafting. Its ROCmFP4 models in the models menu need it (Qwen3.8-27B, Gemma-4-26B-A4B, Qwen3.6-35B-A3B); it can also run any GGUF of the catalog as user.rocmfpx@<id>."),
+			engineCheck(S, "loom", "Loom (AMD, experimental): AMD's HRX runtime serving compiled Loom packages (a .loom program per model plus its unmodified GGUF, from loom-fun on Hugging Face, downloaded by Lemonade). Its models in the models menu need it: Qwen4-35B-A3B UD-Q4_K_XL (39 GB) and UD-Q8_K_XL (65 GB), LFM2.5-24B-A2B (15 GB), Qwen3.5-4B (4 GB). It runs no GGUF of the catalog (a Loom model is a whole package). iGPU only on this machine: Lemonade's Loom picks the Strix Halo iGPU first whenever it is present, so the external GPU is never used, and Loom's arguments cannot name a device. Its context is the one the package sets."),
+			engineCheck(S, "strata", "Strata (Niko1221, experimental): a Qwen engine that streams the MoE experts from the SSD, with Strata's bundled Python server and preparation tools. It runs only Lemonade's Strata models of Qwen3.6-35B-A3B and Qwen3.8-Flash-Next; the models menu has Qwen3.8-Flash-Next UD-Q4_K_XL (111 GB) and Qwen3.6-35B-A3B (23 GB). Lemonade downloads them again in its own cache: it refuses a split GGUF registered for Strata, so the catalog's Flash-Next files cannot be used. The first load prepares the model in Lemonade's cache (Flash-Next: a pack of the GGUF and a 5 GB MTP draft download). With the external GPU connected, Lemonade installs Strata's RX 9070 build and sizes its models for the external GPU's 16 GB, so they are expected to be listed as not available (KNOWN_ISSUES.md)."),
+			engineCheck(S, "nathanw", "llama.cpp nathanw: a llama.cpp fork tuned for Strix Halo's Vulkan driver (flash attention, quantized KV cache, MoE prefill). Runs any GGUF of the catalog as user.nathanw@<id>."),
+			engineCheck(S, "halobox", "llama.cpp Halo Box: a llama.cpp fork for Strix Halo built against its own ROCm runtime. Runs any GGUF of the catalog as user.halobox@<id>."),
+			info("Images and video", func(*ui) string { return "ComfyUI and Lemonade's image engines" }, func(*ui) string { return imageHelp }),
+			check("comfyui", "  ComfyUI", func(*ui) *bool { return &S.ComfyUI }, func(*ui) string {
+				return "ComfyUI: image and video generation with workflows. Installed with the official PyTorch ROCm wheels and the ComfyUI-GGUF node, as a service on 127.0.0.1:8188, and the image MCP server that gives its models to OpenCode and dsh (port " + strconv.Itoa(S.ImageMCPPort) + "). Its models (Image and Video, ComfyUI) are chosen in the models menu: the tool downloads their files into ComfyUI's model folders and installs a tested workflow for each. The models menu's i key moves ComfyUI to the other GPU. Needs ROCm."
 			}),
 			func() field {
 				f := radio("comfyui_gpu", "  ComfyUI GPU", &S.ComfyUIGPU, gpuOpts, func(*ui) string {
@@ -417,6 +454,8 @@ func (u *ui) build() {
 				f.show = func(*ui) bool { return S.ComfyUI }
 				return f
 			}(),
+			engineCheck(S, "thenoise", "TheNoise (Lemonade's own diffusion engine, made for Strix Halo and other ROCm GPUs): image, image editing and video models from Lemonade's registry (Z-Image-Turbo, FLUX.2 Klein, Qwen-Image 2.1, Krea, Wan 2.2, LTX ...). Its models (Image and Video, Lemonade TheNoise) are chosen in the models menu; Lemonade downloads and runs them, and its API and MCP server give them to the clients."),
+			engineCheck(S, "sd-cpp", "stable-diffusion.cpp (Lemonade's sd-cpp backend, ROCm): image models from Lemonade's registry in GGUF and safetensors (Z-Image-Turbo, FLUX.2 Klein, Qwen-Image, SDXL ...). Its models (Image, Lemonade stable-diffusion.cpp) are chosen in the models menu; Lemonade downloads and runs them."),
 			check("dsh", "dsh (DeepSeek Harness)", func(*ui) *bool { return &S.DSH }, func(*ui) string {
 				return "DeepSeek Harness: a coding agent with a web UI, for the browsers on your LAN (http://<server>:" + strconv.Itoa(S.DSHPort) + ").\n\nInstalled in /opt: Node.js 24 (official nodejs.org tarball, sha256 checked) and dsh from its newest GitHub release. Runs as a service under your user (the sudo user); its data and workspaces stay in ~/dsh.\n\nIt uses the Lemonade models (vision models and the vision routers take images) and Lemonade's MCP tools (voice, speech to text, images). Update installs the newest Node.js 24 and dsh release.\n\nSign in once with the link the service prints (journalctl -u llm-dsh | grep 'dsh web')."
 			}),
@@ -445,7 +484,7 @@ func (u *ui) build() {
 			{key: "lan_cidr", label: "  LAN", kind: kText, get: func(*ui) string { return S.LANCIDR }, set: textSet(&S.LANCIDR), show: func(*ui) bool { return S.Firewall },
 				help: func(u *ui) string {
 					l, src := harden.LAN(u.env())
-					return "auto: the network of the default route (" + stVal.Render(l) + ", " + src + "). Or networks separated by commas, for example 192.168.1.0/24,192.168.100.0/24, to also allow another network."
+					return "auto: the network of the default route (" + stVal.Render(l) + ", " + src + "). Or networks separated by commas, for example 192.168.1.0/24,10.0.0.0/24, to also allow another network."
 				}},
 			info("  Open ports", func(*ui) string {
 				t := "ssh, " + strconv.Itoa(S.Port) + " (Lemonade API)"
@@ -700,6 +739,10 @@ func (u *ui) review() []string {
 			opt = append(opt, x.n)
 		}
 	}
+	for _, n := range S.Engines {
+		x, _ := config.EngineByName(n)
+		opt = append(opt, "engine "+x.Backend)
+	}
 	if len(opt) > 0 {
 		add("optional: " + strings.Join(opt, ", "))
 	}
@@ -760,6 +803,10 @@ func (u *ui) curField() (*field, bool) {
 func (u *ui) edit(f *field) {
 	switch f.kind {
 	case kCheck:
+		if f.flip != nil {
+			f.flip(u)
+			break
+		}
 		p := f.on(u)
 		*p = !*p
 	case kInfo:

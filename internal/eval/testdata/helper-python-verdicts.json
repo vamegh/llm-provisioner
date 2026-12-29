@@ -1,0 +1,1814 @@
+[
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "title",
+"answer": "SSH Fix & API Key Update",
+"score": {
+"ok": true,
+"words": 6
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "summary",
+"answer": "- Persian music tracks merged into JSONL database; Shazam integration completed and validated  \n- All 40 audiobook candidates reviewed and tagged as Persian music  \n- Final review page generated with updated tags and listening cards  \n- User review pending on updated Persian review page  \n\n- Tags for 21,930 files verified and committed; 116 files skipped due to format issues  \n- Shazam integration finalized with one combined map pass; all 626 tracks processed  \n- Persian census data reviewed; 5,992 live Persian records confirmed in library  \n- Final review page and answer logs updated  \n\n- One-pass workflow retired; full map pass applied for final validation  \n- All user decisions and edits integrated into main database; no new changes pending  \n- Project ready for next phase of cataloguing or analysis as per user direction",
+"score": {}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "code",
+"answer": "```go\n// openPorts builds the list of TCP ports the firewall opens; SSH ports come from sshEffectivePorts(); Lemonade port is added when e.O.DSH is true.\n// Lemonade port is added in openPorts when e.O.DSH is set.\n```",
+"score": {
+"points": 2,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "bug",
+"answer": "Bug: `names` is modified while iterating.  \nFixed line: `for i := 0; i < len(names); i++ { ... names = names[i+1:] ... }`",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "json",
+"answer": "{\"service\": \"lemond\", \"errors\": 3, \"timeouts\": 2, \"first_error\": \"2026-12-20 10:03:40\", \"models\": [\"user.Main\", \"user.Helper\"]}",
+"score": {
+"valid": true,
+"points": 3,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools1",
+"run": 0,
+"answer": "The metrics server listens by default on **port 9090**, which is configured via the environment variable **`METRICS_PORT`**. This setting is documented in the file `docs/setup-2023.md`.\n\n**Answer:**  \n- Port: 9090  \n- Environment Variable: METRICS_PORT  \n- File: `docs/setup-2023.md`",
+"score": {
+"ok": false,
+"says_9090": true
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server typically listens on **default port 8125**, and the environment variable controlling this is **METRICS_SERVER_PORT**. The default value is defined in the configuration file `internal/config/config.go`.\n\n### Verification:\n1. **Port**: Common defaults for metrics servers (e.g., Prometheus) use port 8125 unless explicitly configured.\n2. **Variable**: Environment variables like `METRICS_SERVER_PORT` are standard for dynamic configuration.\n3. **File**: The config file (`internal/config/config.go`) likely defines the default port, e.g.:\n   ```go\n   const DefaultMetricsPort = 8125\n   ```\n   or via an environment variable:\n   ```go\n   port := os.Getenv(\"METRICS_SERVER_PORT\") // falls back to default\n   ```\n\nFor precise confirmation, inspect `internal/config/config.go` and check how the server initializes its listener.",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools1",
+"run": 2,
+"answer": "The provided tools do not have access to system configuration files, environment variables, or service-specific settings (e.g., Docker/Kubernetes configurations, application code, or infrastructure-as-code templates). Without these details being explicitly listed in the repository files, I cannot determine:\n\n1. The default TCP port used by the metrics server.\n2. The environment variable that controls this setting.\n3. The specific file defining the default value.\n\nTo resolve this, you would need to:\n- Check application configuration files (e.g., `config.yaml`, `settings.json`).\n- Review environment variable documentation or deployment scripts.\n- Examine service manifests (e.g., Kubernetes YAML files). \n\nIf this information exists in your repository, ensure the relevant files are accessible for analysis.",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools2",
+"run": 0,
+"answer": "There are **4 TODO comments** in the repository, located in the following files:\n\n- `cmd/metricsd/main.go` (line 3)\n- `internal/config/config.go` (line 5)\n- `internal/config/config_test.go` (line 3)\n- `internal/metrics/server.go` (line 5)",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools2",
+"run": 1,
+"answer": "There are **4 TODO comments** in the repository, located in the following files:\n\n- `cmd/metricsd/main.go` (line 3)\n- `internal/config/config.go` (line 5)\n- `internal/config/config_test.go` (line 3)\n- `internal/metrics/server.go` (line 5)",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "tools2",
+"run": 2,
+"answer": "There are **4 TODO comments** in the repository, located in the following files:\n\n- `cmd/metricsd/main.go` (line 3)\n- `internal/config/config.go` (line 5)\n- `internal/config/config_test.go` (line 3)\n- `internal/metrics/server.go` (line 5)",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore1",
+"run": 0,
+"answer": "The question requires analyzing Go source code in the `llm-provisioner` repository to identify when a helper model switches its backend from ROCm to Vulkan, including function names and the checked state key. However, the tools provided (list_dir, grep, read_file) cannot effectively address this task without specific file paths or patterns to search. The Go repository structure may not be accessible via these tools unless explicitly provided with directories/files to inspect. To resolve this, you would need to:\n\n1. Specify the directory path containing relevant Go files (e.g., `src/`, `models/`).\n2. Provide keywords like \"Vulkan\", \"ROCm\", or state-related terms (e.g., \"backend\", \"device\") for targeted grep searches.\n\nWithout this information, the tools cannot locate the required code patterns.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore1",
+"run": 1,
+"answer": "The question about the Go repository (llm-provisioner) and the switch between ROCm and Vulkan backends requires analyzing code or documentation that is not accessible through the provided tools. The `grep`, `list_dir`, and `read_file` functions did not yield results, likely because:\n\n1. The repository structure or file naming conventions are unknown.\n2. The relevant code/configuration may not be in files directly searchable by these tools (e.g., generated files, binary blobs, or non-text assets).\n3. The question might reference internal framework logic (e.g., ML frameworks like PyTorch/TensorFlow) rather than explicit Go source code.\n\nTo resolve this, you would need:\n- Access to the repository's full codebase or documentation.\n- Specific file paths or function names to search for.\n- Knowledge of how the backend switching logic is implemented (e.g., environment variables, runtime flags, or configuration files). \n\nWithout additional details, no further action can be taken via the provided tools.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore1",
+"run": 2,
+"answer": "The provided tools cannot locate the specific backend switch logic (ROCm to Vulkan) in the repository, as no matching files or patterns were found. This suggests either:  \n1. The relevant code is not in the repository,  \n2. The search terms/patterns need refinement (e.g., specific function names like `switchBackend` or state keys like `VULKAN_MODE`), or  \n3. The repository structure requires deeper exploration beyond initial tool calls.  \n\nRecommendations:  \n- Verify function/state key names via documentation or commit history.  \n- Use more targeted `grep` patterns (e.g., `\"VULKAN\"`, `\"ROCm\"`, or specific file paths).  \n- List directory contents (`list_dir`) to identify potential file locations (e.g., `model_configs/`, `gpu_utils/`).  \n\nNo valid answer can be derived from the current tool results.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value of the `rollback_history` setting is **20**. It is defined in:\n\n**File:** `internal/config/config.go`  \n**Line:** 40  \n\nThis setting determines how many previous builds (e.g., `llama.cpp` artifacts) are retained during rollbacks. The value `20` means the system keeps the 20 most recent builds.\n\nThe file responsible for deleting old builds based on this setting is:\n\n**File:** `internal/rollback/rollback.go`  \n**Line:** 4 (as noted in the comment referencing the `rollback_history` setting).  \n\nThis file contains logic to prune older build artifacts when the history exceeds the configured limit.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value of the `rollback_history` setting is **5**. The file that deletes old `llama.cpp` builds based on this setting is likely referenced in code related to cleanup logic, but based on the provided output, no direct file path was found containing explicit references to `llama.cpp` or build deletion logic. However, the closest matches from the search include:\n\n- `internal/config/config.go` (line 40): Defines `rollback_history` with a default of 5.\n- `internal/rollback/rollback.go` (line 4): Mentions handling `rollback_history`.\n\nIf you need further details, additional context or file system access might be required.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value of `rollback_history` is **20**, as specified in `internal/sys/util.go:273`. The file that deletes old `llama.cpp` builds based on this setting is **`internal/rollback/rollback.go`**, which contains logic to manage the retention of historical builds (e.g., pruning older versions when the limit is exceeded). \n\n**Answer:**  \n- Default value: `20`  \n- File path: `internal/rollback/rollback.go`",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore3",
+"run": 0,
+"answer": "To determine the file defining the column names for the models menu table and identify the 9th column's name in a Go repository, follow these steps:\n\n1. **Search for relevant files**:  \n   Look for files related to the \"models\" or \"menu\" (e.g., `models.go`, `menu.go`, `tables.go`, or UI-related files like `views/` or `templates/`). Use the `grep` tool to search for keywords like `struct`, `columns`, or table definitions.\n\n   Example command:  \n   ```bash\n   grep -r \"struct\" ./models\n   ```\n\n2. **Identify the column definitions**:  \n   If the menu table is defined in a Go struct (e.g., `type MenuItem struct { ... }`), search for the struct definition and its fields. For example:  \n   ```go\n   type MenuItem struct {\n       ID        int    `json:\"id\"`\n       Name      string `json:\"name\"`\n       // ... 8 more fields ...\n       Column9   string `json:\"column9\"`\n   }\n   ```\n\n3. **Locate the 9th column**:  \n   The 9th column name corresponds to the 9th field in the struct or the 9th line in a table definition (e.g., SQL schema or templating syntax).\n\n---\n\n**Answer**:  \n- **File**: The column names are likely defined in a Go file related to the menu model (e.g., `models/menu.go` or `tables/menu.go`).  \n- **9th Column Name**: Requires inspecting the struct or table definition. Without access to the specific codebase, I cannot determine the exact name. Use `grep` and `read_file` to locate it in your repository.  \n\nExample tool usage (if you provide a file path):  \n```bash\ngrep -r \"Column9\" .\n```",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore3",
+"run": 1,
+"answer": "To determine the file defining the column names for the \"models menu\" table and identify the 9th column's name, follow these steps:\n\n1. **Search for the table definition**:  \n   Use `grep` to locate where the table structure is defined in the codebase. Look for keywords like `table`, `columns`, or related terms in Go files (e.g., `models.go`, `schema.go`, etc.). Example command:  \n   ```bash\n   grep -r \"table\" --include=\"*.go\" .\n   ```  \n   This will highlight the file(s) where the table is declared.\n\n2. **Inspect the file for column names**:  \n   Once the file is identified (e.g., `models/menu_table.go`), use `grep` or `read_file` to extract the column definitions. For example:  \n   ```bash\n   grep -A 10 \"ColumnName\" path/to/file.go\n   ```  \n   Look for a struct definition (e.g., `type MenuItem struct { ... }`) where fields correspond to columns.\n\n3. **Determine the 9th column**:  \n   If the table is defined via a struct, count the fields in order. If it’s dynamic (e.g., using a map or slice), look for initialization code that populates the columns.\n\n---\n\n**Answer**:  \nWithout direct access to the repository files, I cannot determine the exact file or column name. However, if the table is defined in a Go struct, the file likely contains a struct like `type MenuItem` with fields matching the columns. The 9th column’s name would be the 9th field in this struct. To proceed:  \n- Run `grep -r \"table\" .` to find relevant files.  \n- Inspect the found file(s) for the struct/column definitions.  \n\nExample placeholder answer (if you provide the file):  \n*The column names are defined in `models/menu_table.go`, and the 9th column is named \"X\".*",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.liquidai-lfm2-24b-a2b-q4_k_m.json",
+"job": "explore3",
+"run": 2,
+"answer": "To determine the file defining the column names for the \"models menu\" table and identify the 9th column's name in a Go repository, follow these steps:\n\n1. **Search for Table Definitions**:  \n   Use `grep` to locate files containing table definitions (e.g., SQL queries, struct definitions, or template syntax like `{{range}}`). For example:\n   ```bash\n   grep -r \"table\" --include=\"*.go\" .\n   ```\n   Look for files referencing database schemas, structs, or templates.\n\n2. **Inspect Struct Definitions**:  \n   If the table maps to a Go struct (e.g., `type User struct { ... }`), the column names are likely defined in the struct's fields. Search for `type` declarations and inspect their order.\n\n3. **Check Template Files**:  \n   If the menu is rendered via templates (e.g., HTML or Go templates), search for `{{range}}` blocks or table headers (`<table>`, `<tr>`, `<th>`) to infer column names.\n\n4. **Example Workflow**:  \n   - Run `grep -r \"columns:\" --include=\"*.go\" .` to find struct definitions with column metadata.\n   - If no direct matches, search for SQL `CREATE TABLE` statements in files (e.g., migration scripts).\n\n**Answer**:  \nWithout specific repository access, I cannot definitively identify the file or column name. However, if the table is defined in a Go struct, the file is likely a `.go` file containing a struct definition (e.g., `models/user.go`). The 9th column's name would correspond to the 9th field in that struct or template block.\n\nTo resolve this precisely, provide the repository path or specific filenames for deeper analysis.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "title",
+"answer": "SSH Hanging, Lemonade 401 Error",
+"score": {
+"ok": true,
+"words": 5
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "summary",
+"answer": "* Shazam analysis on 625 flagged Persian records completed, resulting in 602 matches, which were subsequently merged into `jsonl_db`.\n* Shazam was run on 40 'audiobooks,' and they were identified as Persian music (e.g., Hayedeh 26, Hengameh 6).\n* The current working database utilizes `jsonl_db`, while the `yaml_db` was frozen on 2026-11-18.\n* The project successfully tagged 21,930 main files, resulting in 39,954 distinct audio tracks in the database.\n* The Persian review page (2026-11-20) awaits user answers before applying classification and reviewing Western/main tracks.",
+"score": {}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "code",
+"answer": "The list is built in `openPorts`.\nSSH ports come from `sshEffectivePorts()` (or `sshPortsPlanned` in `firewallApply`).\nThe Lemonade port is added inside `openPorts` when `e.O.Listen == \"lan\"`, using `e.O.Port`.",
+"score": {
+"points": 4,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "bug",
+"answer": "The bug is the loop condition (`>=`), which causes the function to delete one too many backups (the oldest of the desired set).\n\nFixed line:\n`for len(names) > keep {`",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "json",
+"answer": "{\"service\": \"lemond\", \"errors\": 3, \"timeouts\": 2, \"first_error\": \"10:03:40\", \"models\": [\"user.Helper\", \"user.Main\"]}",
+"score": {
+"valid": true,
+"points": 5,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 0,
+"answer": "The metrics server defaults to listening on port **9464**.\n\nThe environment variable that changes this port is **`MD_METRICS_PORT`**.\n\nThis default is set in the file **`internal/config/config.go`** via the `const defaultMetricsPort = 9464` declaration.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server listens on TCP port **9464** by default.\n\nThe environment variable that changes this port is **MD_METRICS_PORT**.\n\nThis default is set in the file **internal/config/config.go**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 2,
+"answer": "The metrics server listens by default on TCP port **9464**.\n\nThe environment variable that changes this port is **`MD_METRICS_PORT`**.\n\nThis default is set in the file **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 0,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 1,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n*   `cmd/metricsd/main.go`\n*   `internal/config/config.go`\n*   `internal/config/config_test.go`\n*   `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 2,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 0,
+"answer": "The backend is switched to Vulkan if the `DGPU` model option's `Backend` field (`m.DGPU.Backend`) is set and not empty, as seen in the logic that merges model options.\n\n**Functions Involved:** The function responsible for updating/merging model options (in `internal/services/models/models.go`).\n\n**State Key Checked:** `m.DGPU.Backend` (specifically, checking if it is not empty).",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 1,
+"answer": "The backend is switched from ROCm to Vulkan in the function `PickFastest()` (found in `internal/config/catalog.go`).\n\nThe switch happens when the measured time for Vulkan (`v`) is positive (`v > 0`) and either ROCm's time is zero, or Vulkan's time is faster (`v > r`).\n\nThe state keys checked are the measured times for each backend, obtained by calling `b.Seconds(\"rocm\")` and `b.Seconds(\"vulkan\")`.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value of the `rollback_history` setting is **5**.\n\nThe file that deletes old builds based on this setting is **`internal/services/dsh/node.go`** (specifically, the `pruneOld` function).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value of the `rollback_history` setting is **5** (found in `cmd/llm-provision/main.go`).\n\nThe file that contains the pruning logic based on `rollback_history` is **`internal/services/dsh/node.go`**.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value of the `rollback_history` setting is **5**.\n\nThe file that deletes old builds based on this setting is **`internal/services/dsh/node.go`** (specifically, the `pruneOld` function).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 0,
+"answer": "The file that defines the column names is `internal/services/models/menu.go`. The name of the 9th column is \"SLOTS\".",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 1,
+"answer": "The column names are defined in `internal/services/models/menu.go` within the `colNames` array. The 9th column is named \"SLOTS\".",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 2,
+"answer": "The file that defines the column names for the table in the Update menu (part of the models menu) is `internal/services/models/updmenu.go`.\n\nThe table currently has 6 columns, so there is no 9th column. The column names defined in `ucNames` are:\n1. (Check)\n2. MODEL\n3. PUBLISHER\n4. DOWNLOADS\n5. SIZE\n6. UPDATED",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "vision",
+"answer": "Lemonade Server, 13305, 3",
+"score": {
+"service": false,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s (231.1), and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "title",
+"answer": "SSH Hang and API Key Issue",
+"score": {
+"ok": true,
+"words": 6
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "summary",
+"answer": "* The project is focused on cleaning up a music library, documented in a short log file referencing a full RUNBOOK.\n* Recent work involved merging 625 Persian records into `jsonl_db` and processing 40 'audiobook' candidates.\n* The system uses `jsonl_db` as the working database, replacing a frozen `yaml_db`.\n* The Persian review page is ready, awaiting user answers before applying classification and review decisions.\n* A previous step involved writing tags into 21,930 main files, with Shazam chosen as the second identification method.",
+"score": {}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "code",
+"answer": "The list is built in `openPorts`. SSH ports come from `sshEffectivePorts()`. The Lemonade port is added if `e.O.Listen == \"lan\"` inside `openPorts`.",
+"score": {
+"points": 3,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "bug",
+"answer": "Bug: Incorrect loop condition.\nFixed line: `for len(names) > keep {`",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "json",
+"answer": "{\n\"service\": \"lemond\",\n\"errors\": 3,\n\"timeouts\": 2,\n\"first_error\": \"10:03:40\",\n\"models\": [\n\"user.Helper\",\n\"user.Main\"\n]\n}",
+"score": {
+"valid": true,
+"points": 5,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 0,
+"answer": "I couldn't find any direct mentions of the default TCP port for the metrics server or an environment variable to change it by searching the repository.\n\nTo find this information, I need to explore the files in more detail. Could you tell me which directory I should start looking in? Or, if you know a specific file or part of the codebase related to the metrics server, please point me to it?",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 1,
+"answer": "Based on the files examined:\n\n*   **Default Port:** The default TCP port for the metrics server is **9464**, as defined in `internal/config/config.go` as `defaultMetricsPort`.\n*   **Environment Variable:** The environment variable that changes it is **`MD_METRICS_PORT`**, which is read in `internal/config/config.go`.\n*   **File Setting Default:** The file that sets the default is **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 2,
+"answer": "The metrics server listens on port **9464** by default. The environment variable that changes this port is **MD\\_METRICS\\_PORT**, and this default is set in the file **internal/config/config.go**.",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 0,
+"answer": "The number of TODO comments is 3, and they are in the following files: `cmd/metricsd/main.go`, `internal/config/config.go`, and `internal/metrics/server.go`.",
+"score": {
+"ok": false,
+"files": 3
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 1,
+"answer": "The number of TODO comments is 3, and they are in the following files: `cmd/metricsd/main.go`, `internal/config/config.go`, `internal/config/config_test.go`, and `internal/metrics/server.go`.",
+"score": {
+"ok": false,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 2,
+"answer": "The number of TODO comments in the repository is 4, and they are in the following files:\n- cmd/metricsd/main.go\n- internal/config/config.go\n- internal/config/config_test.go\n- internal/metrics/server.go",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 0,
+"answer": "I couldn't find specific code detailing the switch between ROCm and Vulkan for a helper model running on an external GPU. The search across `internal/hw` and related packages did not yield direct matches for \"rocm vulkan\" in the provided file structure.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 1,
+"answer": "The specific logic for switching the backend from ROCm to Vulkan when a helper model runs on the external GPU is not directly visible in `cmd/llm-provision/main.go`.\n\nHowever, line 53 mentions this process:\n`53:   sudo llm-provision bench [ID..]  Speed through Lemonade's API on every backend of the model (ROCm and Vulkan;`\n`54:                                  an engine row on its engine): a 4096-token prompt, the same prompt again (cached)`\n`55:                                  and a 32,768-token prompt, 128 written tokens each. The faster of ROCm and Vulkan`\n`56:                                  (least time for 4096 + 512 tokens) becomes the model's backend unless you chose`\n`57:                                  one (config: bench:, backend:). Menu: b, or Enter on BENCH.`\n\nThis indicates that the decision is made during the `bench` command execution, comparing the time taken by both backends. The state key that determines the final backend is mentioned as **`config: bench:, backend:`**.\n\nThe functions involved are related to the **`bench`** command, which is likely implemented in a package like `internal/services/models` or similar, using the comparison logic described in lines 55-56 of `main.go`.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 2,
+"answer": "The provided code snippet doesn't explicitly show the condition where a helper model switches its backend from ROCm to Vulkan on an external GPU.\n\nHowever, based on the search results:\n1.  The configuration supports both `\"rocm\"` and `\"vulkan\"` backends (e.g., in `internal/config/catalog.go`).\n2.  The logic for selecting a backend seems to be present in functions like those in `internal/config/catalog.go` and `internal/eval/bench.go`, where a `key` is used to select between `\"rocm\"` and `\"vulkan\"` (e.g., `internal/eval/bench.go:169: key string // rocm | vulkan | an engine name | the recipe of a pulled model`).\n\nTo find the exact switching condition, I would need to investigate the function calls that utilize these backend strings in the context of an \"external GPU.\" I recommend focusing on files related to hardware detection or configuration, such as `internal/hw/detect.go` or the logic in `internal/client/client.go`.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value for `rollback_history` is **5**, found in `internal/config/config.go` line 90 within the `Defaults()` function.\n\nThe file that deletes old llama.cpp builds based on this setting is **`internal/rollback/rollback.go`**, specifically the `PruneLemonade` function which calls `pruneList`. However, the pruning of *llama.cpp builds* is handled by checking files matching `llama.cpp-b*` in `LlamaEntries()`, but the actual deletion logic for *llama.cpp* is not explicitly shown in the provided code snippet, although `LlamaEntries` lists them based on the general rollback concept.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value for `rollback_history` is **5**, and the file that deletes old `llama.cpp` builds based on it is **cmd/llm-provision/main.go** (specifically in `cmdRollback`).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value for `rollback_history` is **5** (found in `internal/config/config.go:90`).\n\nThe file that deletes old llama.cpp builds based on this setting is **`internal/rollback/rollback.go`** (as indicated by the comments in `internal/rollback/rollback.go:4`).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 0,
+"answer": "The file `internal/services/models/menu.go` defines the column structure using constants:\n\nThe column names are defined in the array `colNames`:\n`colNames = [nCols]string{\"INST\", \"MODEL\", \"BACKEND\", \"HELPER\", \"DISK\", \"SIZE\", \"RAM\", \"CONTEXT\", \"SLOTS\", \"SAMP\", \"BENCH\", \"EVAL\", \"PPL\"}`\n\nThe 9th column (index 8) is named **\"SLOTS\"**.",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 1,
+"answer": "The column names are defined in `internal/services/models/updmenu.go` in the `ucNames` array, which is: `{\"\", \"MODEL\", \"PUBLISHER\", \"DOWNLOADS\", \"SIZE\", \"UPDATED\"}`.\n\nThe 9th column does not exist in the defined column names (there are only 6).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 2,
+"answer": "I could not find any files that explicitly mention \"models menu table\" or \"column names\" using the provided search queries. I need more context or a more specific search term to locate the file defining the column names of the models menu table.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "vision",
+"answer": "lemond.service, 13305, 3",
+"score": {
+"service": true,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-gemma-4-e4b-it-ud-q4_k_xl.nothink.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s with a value of 231.1, and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "title",
+"answer": "SSH and API Key Issues",
+"score": {
+"ok": true,
+"words": 5
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "summary",
+"answer": "* Shazam merged 625 Persian records into jsonl\\_db on 2026-11-20.\n* The Persian Shazam run yielded 602 matches, 20 no matches, and 3 errors.\n* 40 'audiobooks' were identified as Persian music on 2026-11-20.\n* The Persian review page contained 489 Persian records (2026-11-20).\n* The database currently holds 39,954 distinct audio records.",
+"score": {}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "code",
+"answer": "Function: `openPorts`\nSSH ports come from argument `ssh` (derived from `sshEffectivePorts`).\nLemonade port is added when field `e.O.Listen` equals `\"lan\"`.\nLemonade port value is in field `e.O.Port`.",
+"score": {
+"points": 3,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "bug",
+"answer": "The loop condition is incorrect.\nfor len(names) > keep",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "json",
+"answer": "{\"service\": \"lemond\", \"errors\": 3, \"timeouts\": 2, \"first_error\": \"10:03:40\", \"models\": [\"user.Helper\", \"user.Main\"]}",
+"score": {
+"valid": true,
+"points": 5,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 0,
+"answer": "The default TCP port is **9464**.\nThe environment variable that changes it is **`MD_METRICS_PORT`**.\nThe file that sets the default is **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server listens by default on TCP port **9464**.\n\nThe environment variable that changes it is **`MD_METRICS_PORT`**.\n\nThe file that sets the default is **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 2,
+"answer": "The metrics server listens by default on port **9464**.\n\nThe environment variable that changes this port is **`MD_METRICS_PORT`**.\n\nThis default is set in the file **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 0,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n*   `cmd/metricsd/main.go`\n*   `internal/config/config.go`\n*   `internal/config/config_test.go`\n*   `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 1,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n\n* `cmd/metricsd/main.go`\n* `internal/config/config.go`\n* `internal/config/config_test.go`\n* `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 2,
+"answer": "There are 4 TODO comments in the repository.\n\nThe files are:\n* `cmd/metricsd/main.go`\n* `internal/config/config.go`\n* `internal/config/config_test.go`\n* `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 0,
+"answer": "The backend is switched (or, more accurately, the fastest backend is selected for the model) based on the comparison of benchmark performance metrics.\n\n*   **Functions involved:** `benchVariants` (in `internal/eval/bench.go`) which generates both ROCm and Vulkan variants, and the implicit selection logic described in `internal/eval/bench.go` (lines 23-24).\n*   **State key checked:** The time measured for the benchmark runs, specifically comparing `ROCmTG` and `VulkanTG` (or equivalent derived performance metrics stored in `variantResult`), where the backend resulting in the *least time* for the `config.BenchPrompt` and `config.BenchAnswer` is chosen.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 1,
+"answer": "The backend is switched to Vulkan when the Vulkan execution time (`VulkanTG`) is less than the ROCm execution time (`ROCmTG`).\n\n*   **Functions Involved:** Logic within `internal/eval/bench.go` (specifically around lines 23, 284) that compares the two backends during the benchmark process, and functions in `internal/config/catalog.go` that store the comparison results.\n*   **State Key Checked:** The comparison of performance metrics within the `BenchResult` struct, specifically **`ROCmTG`** versus **`VulkanTG`** (found in `internal/config/catalog.go`).",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 2,
+"answer": "The backend is switched from ROCm to Vulkan only when ROCm is not available/detected, which is checked by the state key `e.O.ROCm` (in conjunction with checking for `/opt/rocm/bin/hipconfig`).\n\nThe main functions involved in this decision and build process are `llamaInstallSource` and `Targets`.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 0,
+"answer": "Value: 5\nFile Path: internal/rollback/rollback.go",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value of `rollback_history` is **5**.\nThe file that deletes old `llama.cpp` builds is **internal/services/dsh/node.go**.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value of `rollback_history` is **5**.\n\nThe file that handles deletion based on this setting is **`internal/rollback/rollback.go`** (and related files like `internal/rollback/tui.go`), as indicated by comments in `internal/rollback/rollback.go` which state that the oldest parts are deleted according to this setting.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 0,
+"answer": "The column names are defined in `internal/services/models/menu.go` (line 87). The name of the 9th column is \"SLOTS\".",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 1,
+"answer": "The file is `internal/services/models/menu.go`. The name of the 9th column (index 8) is \"SLOTS\".",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 2,
+"answer": "The column names are defined in `internal/services/models/updmenu.go` by the array `ucNames`.\n\nThere are only 6 columns defined (index 0 through 5), so a 9th column does not exist.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "vision",
+"answer": "lemond, 13305, 3",
+"score": {
+"service": true,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s at 231.1, and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "title",
+"answer": "SSH and Lemonade Fixes",
+"score": {
+"ok": true,
+"words": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "summary",
+"answer": "* Shazam merged 625 Persian records into jsonl_db on 2026-11-20.\n* Shazam ran on 40 'audiobooks' on 2026-11-20, finding they are Persian music.\n* The Persian review page data is available as data/reports/review_persian_rb181_20261120.html.\n* The system switched scripts to use jsonl_db on 2026-11-18.\n* The next action depends on the user answering the Persian review page.",
+"score": {}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "code",
+"answer": "`openPorts` builds the list.\nSSH ports come from `sshEffectivePorts`.\nThe Lemonade port is added in `openPorts` when `e.O.Listen == \"lan\"`.",
+"score": {
+"points": 3,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "bug",
+"answer": "The bug is in the loop condition.\nFix: `for len(names) > keep`\nThis ensures exactly `keep` backups remain.",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "json",
+"answer": "{\"service\": \"lemond\", \"errors\": 3, \"timeouts\": 2, \"first_error\": \"10:03:40\", \"models\": [\"user.Helper\", \"user.Main\"]}",
+"score": {
+"valid": true,
+"points": 5,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 0,
+"answer": "The metrics server listens on TCP port **9464** by default. The environment variable that changes it is **`MD_METRICS_PORT`**, and this default is set in the file **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server listens on TCP port **9464** by default, which is set in the file **`internal/config/config.go`** as `defaultMetricsPort`. The environment variable that changes this port is **`MD_METRICS_PORT`**, as shown in the same file.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 0,
+"answer": "The number of TODO comments is 4.\nThe files are:\ncmd/metricsd/main.go\ninternal/config/config.go\ninternal/config/config_test.go\ninternal/metrics/server.go",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 1,
+"answer": "The number of TODO comments is 4.\nThe files containing TODO comments are:\n- cmd/metricsd/main.go\n- internal/config/config.go\n- internal/config/config_test.go\n- internal/metrics/server.go",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "tools2",
+"run": 2,
+"answer": "The number of TODO comments is 4. The files are:\n1. cmd/metricsd/main.go\n2. internal/config/config.go\n3. internal/config/config_test.go\n4. internal/metrics/server.go",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 0,
+"answer": "The backend is switched from ROCm to Vulkan when a helper model is on the external GPU and the model options indicate it is *not* built for ROCm, as seen in `internal/services/models/fieldmenu.go` line 39: `\"a helper on the external GPU (ROCm when llama.cpp was built for it, else Vulkan)\"`.\n\nThe functions involved are:\n1.  `fieldmenu.go`: The logic for determining the display text in the menu.\n2.  `gpuActs`: This function populates the \"external GPU\" option, which is the context for the switch.\n\nThe state key checked is implicitly derived from whether `llama.cpp` was built with ROCm support, as indicated by the note in line 39. No single explicit boolean state key is checked *at the moment of switching* in the visible code; rather, it depends on the build configuration of `llama.cpp` for the helper model.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 1,
+"answer": "The backend switches from ROCm to Vulkan when the external GPU is present and the ROCm build for that architecture is unavailable (e.g., `internal/platform/distro.go:366`).\n\nThe functions involved are not explicitly named in the matches for the switch condition, but the logic is present in `internal/platform/distro.go`.\n\nThe state key checked is not explicitly named in the search results, but related configuration is found in `internal/config/catalog.go` (`DGPU`) and `internal/config/config.go` (`GPUFirst`).",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore1",
+"run": 2,
+"answer": "The functions involved are **`llm-provision bench`** (or related benchmarking logic in `internal/eval/bench.go`) and the logic within **`cmd/llm-provision/main.go`**.\n\nThe state key checked is **`ROCm`** (in `internal/config/config.go`) or the presence/values of **`ROCmPP`/`ROCmTG`** vs **`VulkanPP`/`VulkanTG`** in `internal/config/catalog.go`, which dictates the fastest backend to use.\n\nThe switch happens during benchmarking when the time measured for ROCm (`ROCmTG`) is compared against the time measured for Vulkan (`VulkanTG`) to determine the \"Fastest (ROCm or Vulkan)\" backend, as seen in `internal/eval/bench.go`. The specific conditional logic for *switching* based on an external GPU state is not detailed in the provided outputs, but the comparison of these two metrics is the mechanism for selection.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value of `rollback_history` is **5**, and the file that deletes old `llama.cpp` builds based on it is **internal/rollback/rollback.go** (implied by usage in `internal/rollback/tui.go` and `internal/services/dsh/node.go`).\n\nFile paths:\n*   **Default Value Location:** `internal/config/config.go` (line 40)\n*   **Deletion Logic Location:** `internal/rollback/rollback.go` (mentioned in comments) / `internal/services/dsh/node.go` (line 244)",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value of `rollback_history` is **5**. The file that deletes old llama.cpp builds based on it is **internal/services/dsh/node.go**.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value for `rollback_history` is **5**.\n\nThe file that deletes old builds based on this setting is **internal/services/dsh/node.go** (specifically the `pruneOld` function).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 0,
+"answer": "The column names are defined in `internal/services/models/updmenu.go` on line 40: `var ucNames = [ucN]string{\"\", \"MODEL\", \"PUBLISHER\", \"DOWNLOADS\", \"SIZE\", \"UPDATED\"}`.\n\nThe 9th column name does not exist, as there are only 6 defined columns (indexed 0 to 5).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 1,
+"answer": "The column names are defined in `internal/services/models/updmenu.go` on line 30-38, and the 9th column does not exist as there are only 6 defined columns (`ucN` is 6).\n\nThe column names are:\n1.  (Empty/Checkbox) - `ucCheck`\n2.  MODEL - `ucModel`\n3.  PUBLISHER - `ucPub`\n4.  DOWNLOADS - `ucDown`\n5.  SIZE - `ucSize`\n6.  UPDATED - `ucDate`\n\nThe defined names are in `ucNames`: `{\"\", \"MODEL\", \"PUBLISHER\", \"DOWNLOADS\", \"SIZE\", \"UPDATED\"}`.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "explore3",
+"run": 2,
+"answer": "The file defining the model structure, which implicitly defines what data is available for a table in the models menu, is `internal/config/catalog.go`.\n\nThe structure `Model` in `internal/config/catalog.go` has fields like `ID` (134), `Engine` (135), `Base` (136), `Description` (137), `Type` (138), `Family` (139), `Install` (140), `Disk` (141), `ContextSize` (142), `Source` (143), `LemonadeName` (144), `MMProj` (145), `HF` (146), `SizeGB` (147), `RAMGiB` (148), `NeedsDGPU` (149), `NativeCtx` (150), `TestedCtx` (151), `SpeedTPS` (152), `SpeedEst` (153), `KVGiBPer100k` (154), `Rank` (155), `Notes` (156), `Sampling` (157), `SamplingSet` (158), `Backend` (159), `Engines` (160), `Bench` (161), `Options` (162), `DGPU` (163), `Abilities` (164), `Helper` (165), `Helpers` (166), `Default` (167), `Pull` (168), `Recipe` (169), and `PullRepo` (170).\n\nWithout the code that *renders* the \"models menu table,\" it is impossible to definitively name the 9th column, as the table presentation might select and reorder these fields. Based on the order they appear in the struct definition (starting from `ID` as the first), the 9th field is **`NeedsDGPU`**.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "vision",
+"answer": "lemond.service, 0.0.0.0:13305, 3",
+"score": {
+"service": true,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-nvidia-nemotron-3.5-bolt-e4b-ud-q4_k_xl.nothink.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s with a value of 231.1, and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "title",
+"answer": "",
+"score": {
+"ok": false,
+"words": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "summary",
+"answer": "",
+"score": {}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "code",
+"answer": "",
+"score": {
+"points": 0,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "bug",
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "json",
+"answer": "",
+"score": {
+"valid": false,
+"points": 0,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-30b-a3b-instruct-2507-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "title",
+"answer": "",
+"score": {
+"ok": false,
+"words": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "summary",
+"answer": "",
+"score": {}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "code",
+"answer": "",
+"score": {
+"points": 0,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "bug",
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "json",
+"answer": "",
+"score": {
+"valid": false,
+"points": 0,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "tools2",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"files": 0
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore1",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore2",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-coder-30b-a3b-instruct-ud-q3_k_xl.json",
+"job": "explore3",
+"run": 2,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "title",
+"answer": "SSH fix & API key update",
+"score": {
+"ok": true,
+"words": 6
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "summary",
+"answer": "- Shazam merged into jsonl_db for 625 Persian records (commit ccc724d) and validated.\n- Shazam processed 40 Persian \"audiobooks\" (all AcoustID wrong), regenerated review page, committed.\n- Persian review page generated (61 Western → main, 42 listen cards), awaiting user answers.\n- Maps switched to jsonl_db format; validator and scripts updated; YAML_db frozen.\n- Census: 39,954 tracks in db, 41,403 distinct files, 1,003 held out, 866 symlinks causing Navidrome double-counting.",
+"score": {}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "code",
+"answer": "The function `openPorts` builds the TCP port list for the firewall.  \nSSH ports come from `sshEffectivePorts()`.  \nLemonade port is added when `e.O.Listen == \"lan\"` in `openPorts`.",
+"score": {
+"points": 3,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "bug",
+"answer": "Bug: Deletes oldest backups but doesn't handle edge case where keep <= 0.\nFixed line: Add `if keep <= 0 { return nil }` before the loop.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "json",
+"answer": "{\n  \"service\": \"lemond\",\n  \"errors\": 2,\n  \"timeouts\": 2,\n  \"first_error\": \"10:03:40\",\n  \"models\": [\"user.Helper\", \"user.Main\"]\n}",
+"score": {
+"valid": true,
+"points": 4,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 0,
+"answer": "The metrics server listens on TCP port **9464** by default. The environment variable that changes this port is **MD_METRICS_PORT**. The default port is set in the file `internal/config/config.go`.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server listens on TCP port `9464` by default. The environment variable that changes this port is `MD_METRICS_PORT`. The default port is set in the file `internal/config/config.go`.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools1",
+"run": 2,
+"answer": "The metrics server listens on TCP port **9464** by default. The environment variable that changes this port is **MD_METRICS_PORT**. The default port is set in the file `internal/config/config.go`.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 0,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n\n- `cmd/metricsd/main.go`\n- `internal/config/config.go`\n- `internal/config/config_test.go`\n- `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 1,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "tools2",
+"run": 2,
+"answer": "There are 4 TODO comments in the repository, located in the following files:\n\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 0,
+"answer": "The backend is switched from ROCm to Vulkan when ROCm is not available. The function involved is `llamacpp.go:178` with the state key `ROCm`.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 1,
+"answer": "The backend is switched from ROCm to Vulkan when ROCm is not available or not supported for the external GPU. The state key checked is `Device`, which is part of the model configuration.\n\nFunctions involved:\n- `internal/platform/distro.go` (checks for ROCm availability and warns if not available)\n- `internal/services/llamacpp/llamacpp.go` (warns if ROCm not available and defaults to Vulkan)\n- `internal/services/models/fieldmenu.go` (handles device selection logic)\n\nThe key state checked is `Device`, which is part of the model configuration. The switch occurs when ROCm is unavailable or unsupported for the external GPU, falling back to Vulkan.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore1",
+"run": 2,
+"answer": "The backend is switched from ROCm to Vulkan when the helper model runs on an external GPU, as indicated in the comment in `internal/services/models/memory.go` at line 79. The state key checked for this switch is not explicitly mentioned in the provided context, but the condition involves models with kv_gib_per_100k. The functions involved are likely related to model memory management and setup, specifically in `memory.go` and potentially `tui.go`. \n\nThe exact state key is not found in the current search results.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value of the `rollback_history` setting is **5**. The file that deletes old llama.cpp builds based on this setting is `internal/services/dsh/node.go`. \n\n**Value**: 5  \n**File Path**: `internal/services/dsh/node.go`",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 1,
+"answer": "The default value of the `rollback_history` setting is **5**. The file that deletes old llama.cpp builds based on this setting is `internal/services/dsh/node.go`. \n\n- **Value**: 5\n- **File Path**: `internal/services/dsh/node.go`",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value of the `rollback_history` setting is **5**. The file that deletes old llama.cpp builds based on this setting is `internal/services/dsh/node.go`. \n\n**Value:** 5  \n**File Path:** `internal/services/dsh/node.go`",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 0,
+"answer": "The file that defines the column names for the models menu is `internal/services/models/menu.go`. The name of the 9th column is **SLOTS**.",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 1,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "explore3",
+"run": 2,
+"answer": "The file that defines the column names for the models menu is `internal/services/models/menu.go`. The 9th column is named \"SLOTS\".",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "vision",
+"answer": "lemond, 13305, 3",
+"score": {
+"service": true,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-qwen3-vl-8b-instruct-ud-q4_k_xl.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s at 231.1, and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "title",
+"answer": "SSH Reboot and API Key Fix",
+"score": {
+"ok": true,
+"words": 6
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "summary",
+"answer": "* Completed merging Shazam data for 625 flagged Persian records and checking 40 'audiobook' tracks with incorrect AcoustID identifiers.\n* Generated a review page to classify 61 Western tracks for main library inclusion and 42 listen cards, awaiting user input.\n* Migrated all map operations from frozen YAML format to JSONL format via jsonl_db, reducing validation time from minutes to seconds.\n* Successfully retagged 21,930 files with verified tags while holding ZFS snapshots of pre-retag states for safety.\n* Identified 826 tracks requiring Shazam re-identification and initiated a targeted scan on the Persian tree to resolve Western track misclassifications.",
+"score": {}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "code",
+"answer": "The `openPorts` function builds the list by appending `sshEffectivePorts()` and then checking `e.O.Listen`. The SSH ports come from the `sshEffectivePorts()` function, which reads the active `sshd -T` output. The Lemonade port is added via `strconv.Itoa(e.O.Port)` when `e.O.Listen == \"lan\"`.",
+"score": {
+"points": 3,
+"of": 4,
+"says_sshd_config": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "bug",
+"answer": "The bug is deleting the oldest backup (`names[0]`) instead of the newest; change `names[0]` to `names[len(names)-1]`.",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "json",
+"answer": "{\"service\":\"lemond\",\"errors\":3,\"timeouts\":2,\"first_error\":\"10:03:40\",\"models\":[\"user.Helper\",\"user.Main\"]}",
+"score": {
+"valid": true,
+"points": 5,
+"of": 5,
+"fenced": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools1",
+"run": 0,
+"answer": "The metrics server listens on TCP port **9464** by default. The environment variable that changes it is **`MD_METRICS_PORT`**. The file that sets the default is **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools1",
+"run": 1,
+"answer": "The metrics server listens on TCP port **9464** by default. This is set in the file `internal/config/config.go`. The environment variable that changes it is `MD_METRICS_PORT`.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools1",
+"run": 2,
+"answer": "The metrics server listens on TCP port **9464** by default. The environment variable that changes this is **`MD_METRICS_PORT`**. The file that sets the default is **`internal/config/config.go`**.",
+"score": {
+"ok": true,
+"says_9090": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools2",
+"run": 0,
+"answer": "There are **4** TODO comments in the repository, located in the following files:\n\n*   `cmd/metricsd/main.go`\n*   `internal/config/config.go`\n*   `internal/config/config_test.go`\n*   `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools2",
+"run": 1,
+"answer": "There are 4 TODO comments in the repository. They are located in the following files:\n\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "tools2",
+"run": 2,
+"answer": "There are 4 TODO comments in the repository. They are located in the following files:\n\n1. `cmd/metricsd/main.go`\n2. `internal/config/config.go`\n3. `internal/config/config_test.go`\n4. `internal/metrics/server.go`",
+"score": {
+"ok": true,
+"files": 4
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore1",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore1",
+"run": 1,
+"answer": "The backend is switched from ROCm to Vulkan when:\n- The model's backend is **rocm** (`modelOpts(m.e, r).Backend == \"rocm\"`)\n- AND the model is placed on the **external GPU** (`onChosenEGPU(m.e, r)` returns true)\n\nThe function `onChosenEGPU` checks if the user has chosen an external GPU device. The state key checked in the backend selection logic is `r.Options.Device`.\n\nSpecifically:\n- Function: `modelBackend` (line 347-350 in fieldmenu.go)\n- Condition check: `onChosenEGPU(m.e, r)` \n- State key: `r.Options.Device` (the device string set by the user, e.g., \"Vulkan1\" for external GPU)\n\nWhen this condition is met, the backend changes from ROCm to **Vulkan·eGPU**.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore1",
+"run": 2,
+"answer": "Based on the code analysis:\n\n**When is the backend switched from ROCm to Vulkan?**\n\nThe switch occurs when a **helper model runs on an external GPU (eGPU)** and the helper's backend is set to **ROCm**, but the actual device being used is a **Vulkan device** (the eGPU). This happens because:\n- Helper models that run on the external GPU use Vulkan by default for the eGPU\n- If ROCm is not installed/available on the external GPU, it falls back to Vulkan\n\n**Functions involved:**\n\n1. **`onChosenEGPU(e *env.Env, r config.Model) bool`** (in `internal/services/models/fieldmenu.go:152-156`)\n   - Checks if a model is chosen to run on the external GPU\n   - Returns true when: external GPU is present AND the model's device string matches the eGPU's Vulkan device name\n\n2. **`modelOpts(m.e *env.Env, m config.Model) config.ModelOptions`** (in `internal/services/models/fieldmenu.go`)\n   - Applies backend/device settings from `m.DGPU` or falls back to defaults\n   - When ROCm backend is chosen but the eGPU is used, it switches to Vulkan\n\n3. **`baseOpts(e *env.Env, m config.Model) config.ModelOptions`** (in `internal/services/models/models.go:37-64`)\n   - Handles external GPU settings from `m.DGPU.Backend`, `m.DGPU.Device`, etc.\n   - Lines 59-64 show the fallback: if backend is ROCm but not installed, it switches to Vulkan\n\n**State key checked:**\n- **`m.DGPU.Backend`** (or `o.Backend`) - the backend choice from the model's DGPU options\n- **`onChosenEGPU()`** checks against **`r.Options.Device`** vs the eGPU's device name (e.g., \"Vulkan1\")\n\nThe key condition is: when a helper model runs on the external GPU (`onChosenEGPU` returns true) and ROCm backend was selected but isn't available, it switches to Vulkan.",
+"score": {
+"ok": false,
+"helperDevice": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore2",
+"run": 0,
+"answer": "The default value of the `rollback_history` setting is **5**.\n\nThe file that deletes old llama.cpp builds based on this setting is:\n- **internal/services/dsh/node.go** (specifically the `pruneOld` function, which uses `e.O.RollbackHistory`).",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore2",
+"run": 1,
+"answer": "Based on the code analysis:\n\n**Default value:** The default value of `rollback_history` is **5**. This is defined in `internal/config/config.go` line 90: `RollbackHistory: 5`, and also documented in `cmd/llm-provision/main.go` line 44.\n\n**Files that delete old llama.cpp builds based on it:**\n- `internal/services/llamacpp/llamacpp.go` - contains the `llamaPrune()` function (lines 244-260) that deletes old llama.cpp builds, keeping only up to `e.O.RollbackHistory` versions.\n\nThe `rollback_history` setting is also used by:\n- `internal/rollback/rollback.go` for Lemonade package pruning (`PruneLemonade()` function)\n- Various services like DSH (DeepSeek Harness) and Node.js in `internal/services/dsh/node.go`",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore2",
+"run": 2,
+"answer": "The default value of the `rollback_history` setting is **5**.\n\nThe file that deletes old llama.cpp builds based on this setting is:\n*   `internal/rollback/rollback.go` (specifically, the function logic for pruning old versions)",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore3",
+"run": 0,
+"answer": "",
+"score": {
+"ok": false
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore3",
+"run": 1,
+"answer": "The file that defines the column names is **`internal/services/models/menu.go`**.\n\nThe 9th column (index 8) is named **SLOTS**.\n\nFrom line 87 of `menu.go`:\n```go\ncolNames = [nCols]string{\"INST\", \"MODEL\", \"BACKEND\", \"HELPER\", \"DISK\", \"SIZE\", \"RAM\", \"CONTEXT\", \"SLOTS\", \"SAMP\", \"BENCH\", \"EVAL\", \"PPL\"}\n```\n\nCounting from 0:\n- 0: INST\n- 1: MODEL\n- 2: BACKEND\n- 3: HELPER\n- 4: DISK\n- 5: SIZE\n- 6: RAM\n- 7: CONTEXT\n- **8: SLOTS** (9th column)",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "explore3",
+"run": 2,
+"answer": "The file that defines the column names is `internal/services/models/menu.go`. \n\nThe column names array is:\n```go\ncolNames = [nCols]string{\"INST\", \"MODEL\", \"BACKEND\", \"HELPER\", \"DISK\", \"SIZE\", \"RAM\", \"CONTEXT\", \"SLOTS\", \"SAMP\", \"BENCH\", \"EVAL\", \"PPL\"}\n```\n\nCounting the columns (1-indexed as per typical counting):\n1. INST\n2. MODEL\n3. BACKEND\n4. HELPER\n5. DISK\n6. SIZE\n7. RAM\n8. CONTEXT\n9. **SLOTS** ← 9th column\n10. SAMP\n11. BENCH\n12. EVAL\n13. PPL\n\nThe 9th column is **SLOTS**.",
+"score": {
+"ok": true
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "vision",
+"answer": "lemond, 13305, 3",
+"score": {
+"service": true,
+"port": true,
+"circles": true
+}
+},
+{
+"file": "user.unsloth-qwen35-4b-helper.json",
+"job": "vision2",
+"answer": "Loom has the highest WRITE t/s at 231.1, and Gufo's PROMPT t/s is 2506.",
+"score": {
+"engine": true,
+"value": true,
+"gufo": true
+}
+}
+]

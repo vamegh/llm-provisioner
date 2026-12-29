@@ -70,7 +70,7 @@ func TestProfileText(t *testing.T) {
       name: other-row
 `
 	list := []models.AgentModel{{ID: "user.Main", Ctx: 131072}, {ID: "user.Main-Vision", Vision: true, Ctx: 131072}, {ID: "user.H-Helper", Vision: true, Ctx: 32768, Helper: true}}
-	text, err := profileText(cur, 13305, list, "KEY")
+	text, err := profileText(cur, 13305, 0, list, "KEY")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,22 +84,45 @@ func TestProfileText(t *testing.T) {
 	if strings.Contains(text, "http://old") || !strings.Contains(text, "http://127.0.0.1:13305/api/v1") || !strings.Contains(text, "http://127.0.0.1:13305/mcp") || !strings.Contains(text, "Bearer KEY") {
 		t.Fatalf("provider or MCP not written:\n%s", text)
 	}
-	again, _ := profileText(text, 13305, list, "KEY")
+	again, _ := profileText(text, 13305, 0, list, "KEY")
 	if again != text {
 		t.Fatalf("not stable on a second run:\n%s\n---\n%s", text, again)
 	}
-	empty, err := profileText("", 13305, list[:1], "")
+	empty, err := profileText("", 13305, 0, list[:1], "")
 	if err != nil || !strings.Contains(empty, "llm-pi-ai") || strings.Contains(empty, "Authorization") || !strings.Contains(empty, "- text") {
 		t.Fatalf("new profile: %v\n%s", err, empty)
 	}
 	if mcpPart(text) == "" || mcpPart(text) != mcpPart(again) || mcpPart(cur) == mcpPart(text) {
 		t.Fatalf("MCP part: old %q new %q", mcpPart(cur), mcpPart(text))
 	}
-	if other, _ := profileText(text, 13305, list[:1], "KEY"); mcpPart(other) != mcpPart(text) {
+	if other, _ := profileText(text, 13305, 0, list[:1], "KEY"); mcpPart(other) != mcpPart(text) {
 		t.Fatal("a change of the model list must not count as an MCP change (no restart)")
 	}
 	if !strings.Contains(text, "user.Main-Vision") || !strings.Contains(text, "- image") {
 		t.Fatalf("router / vision input missing:\n%s", text)
+	}
+}
+
+// With ComfyUI on, the image MCP server gets its own row next to Lemonade's; it counts as an MCP change (restart),
+// and turning ComfyUI off removes the row.
+func TestProfileImagesRow(t *testing.T) {
+	list := []models.AgentModel{{ID: "user.Main", Ctx: 131072}}
+	plain, _ := profileText("", 13305, 0, list, "KEY")
+	img, err := profileText(plain, 13305, 13307, list, "KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(img, "mcp-server-images") != 1 || !strings.Contains(img, "http://127.0.0.1:13307/mcp") || strings.Count(img, "Bearer KEY") != 2 {
+		t.Fatalf("images row:\n%s", img)
+	}
+	if again, _ := profileText(img, 13305, 13307, list, "KEY"); again != img {
+		t.Fatalf("not stable:\n%s\n---\n%s", img, again)
+	}
+	if mcpPart(img) == mcpPart(plain) {
+		t.Fatal("adding the images row must count as an MCP change")
+	}
+	if off, _ := profileText(img, 13305, 0, list, "KEY"); strings.Contains(off, "mcp-server-images") {
+		t.Fatalf("images row kept with ComfyUI off:\n%s", off)
 	}
 }
 
@@ -112,17 +135,17 @@ func TestProfileDefaultRow(t *testing.T) {
   name: '@deepseek-ai/dsh-agent-default-model'
 `
 	list := []models.AgentModel{{ID: "user.a", Ctx: 1000}, {ID: models.DefaultRouter, Ctx: 1000, Default: true}}
-	text, err := profileText(cur, 13305, list, "")
+	text, err := profileText(cur, 13305, 0, list, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(text, "user.Old-Name") || strings.Count(text, "id: agent-default-model") != 1 || !strings.Contains(text, "model: user.Default") {
 		t.Fatalf("default row:\n%s", text)
 	}
-	if fresh, _ := profileText("", 13305, list, ""); !strings.Contains(fresh, "model: user.Default") {
+	if fresh, _ := profileText("", 13305, 0, list, ""); !strings.Contains(fresh, "model: user.Default") {
 		t.Fatalf("new profile without the default row:\n%s", fresh)
 	}
-	if none, _ := profileText(cur, 13305, list[:1], ""); !strings.Contains(none, "user.Old-Name") {
+	if none, _ := profileText(cur, 13305, 0, list[:1], ""); !strings.Contains(none, "user.Old-Name") {
 		t.Fatal("without user.Default the user's row must stay")
 	}
 }

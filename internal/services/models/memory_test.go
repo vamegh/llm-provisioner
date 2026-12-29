@@ -1,6 +1,7 @@
 package models
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -8,6 +9,7 @@ import (
 
 	"llm-provisioner/internal/config"
 	"llm-provisioner/internal/hw"
+	"llm-provisioner/internal/sys"
 )
 
 // A model with 90 GiB at 128k context and 4 GiB per 100k tokens of context; native maximum 1M.
@@ -167,6 +169,12 @@ func TestCatalogNumbers(t *testing.T) {
 	mn := withDock(t)
 	e := mn.e
 	for _, m := range e.O.Catalog {
+		if m.Media() { // image and video models: no context; the GPU memory they need, and where it comes from
+			if m.Family == "" || m.Family == "Other" || m.RAMGiB <= 0 || m.Notes == "" || m.SizeGB <= 0 || (!m.Comfy() && !pulled(m)) {
+				t.Errorf("%s: family %q ram %d size %d", m.ID, m.Family, m.RAMGiB, m.SizeGB)
+			}
+			continue
+		}
 		if pulled(m) { // models Lemonade runs itself (speech, vLLM, NPU): no KV numbers
 			okType := m.Type == "tts" || m.Type == "stt" || (m.Type == "chat" && backendModel(m))
 			if m.Family == "" || m.Family == "Other" || !okType || m.RAMGiB <= 0 || m.Notes == "" {
@@ -203,7 +211,7 @@ func TestCatalogNumbers(t *testing.T) {
 	}
 }
 
-// The KV estimate from GGUF header keys matches the values measured on cyb3rtron (header keys of the real files).
+// The KV estimate from GGUF header keys matches the values measured on a test machine (header keys of the real files).
 func TestKVPer100k(t *testing.T) {
 	rep := func(n int, f func(i int) float64) []float64 {
 		l := make([]float64, n)
@@ -248,5 +256,43 @@ func TestKVPer100k(t *testing.T) {
 		if got := kvPer100k(c.meta); got != c.want {
 			t.Errorf("%s: %.2f, want %.2f", c.name, got, c.want)
 		}
+	}
+}
+
+// GPU in BENCH: choosing the external GPU writes its Vulkan device; the bench and BACKEND follow it.
+func TestGPUChoice(t *testing.T) {
+	m := withDock(t)
+	r := config.Model{ID: "h", Type: "chat", Source: "o/r:Q", SizeGB: 11, RAMGiB: 15, Options: config.ModelOptions{Ctx: 32768}}
+	acts := m.gpuActs(&r)
+	if len(acts) != 3 || !acts[0].on {
+		t.Fatalf("acts %+v", acts)
+	}
+	acts[2].do() // the external GPU
+	if r.Options.Device != "Vulkan1" || !onChosenEGPU(m.e, r) || m.backendText(r) != "Vulkan·eGPU" {
+		t.Fatalf("device %q, cell %q", r.Options.Device, m.backendText(r))
+	}
+	if rocm, vulkan, _ := BenchDevices(m.e, r); vulkan != "Vulkan1" || (rocm != "" && rocm != "ROCm1") {
+		t.Fatalf("bench devices %q %q", rocm, vulkan)
+	}
+	m.e.O.GPUFirst = "egpu"
+	if _, eg := gpuDevices(m.e); eg != "Vulkan0" {
+		t.Fatalf("egpu first: %s", eg)
+	}
+}
+
+// A helper on the external GPU keeps ROCm when llama.cpp was built for that GPU, else it runs on Vulkan.
+func TestHelperDeviceROCm(t *testing.T) {
+	old := sys.StatePath
+	defer func() { sys.StatePath = old }()
+	sys.StatePath = filepath.Join(t.TempDir(), "state.json")
+	m := withDock(t)
+	m.e.HW.DGPUs[0].GFX = "gfx1201"
+	sys.StateSet("llamacpp_targets", "gfx1151;gfx1201")
+	if o := helperDevice(m.e, config.ModelOptions{Backend: "rocm", Device: "ROCm0"}); o.Backend != "rocm" || o.Device != "ROCm1" {
+		t.Fatalf("built for it: %+v", o)
+	}
+	sys.StateSet("llamacpp_targets", "gfx1151")
+	if o := helperDevice(m.e, config.ModelOptions{Backend: "rocm", Device: "ROCm0"}); o.Backend != "vulkan" || o.Device != "Vulkan1" {
+		t.Fatalf("not built for it: %+v", o)
 	}
 }

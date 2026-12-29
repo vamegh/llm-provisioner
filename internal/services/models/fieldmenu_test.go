@@ -146,3 +146,15 @@ func TestQuickEvalDetail(t *testing.T) {
 		t.Fatalf("a quick result has no 25-point parts:\n%s", s)
 	}
 }
+
+func TestShortGPUName(t *testing.T) {
+	for in, want := range map[string]string{
+		"Advanced Micro Devices, Inc. [AMD/ATI] Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics] (rev c1)": "Radeon 8060S",
+		"Advanced Micro Devices, Inc. [AMD/ATI] Navi 48 [RX 9070/9070 XT] (rev c0)":                                                    "RX 9070/9070 XT",
+		"Some GPU": "Some GPU",
+	} {
+		if got := shortGPUName(in); got != want {
+			t.Errorf("%q -> %q, want %q", in, got, want)
+		}
+	}
+}

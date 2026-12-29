@@ -35,6 +35,11 @@ func backendMissing(e *env.Env, m config.Model) string {
 		return m.ID + " runs on vLLM, which is off: turn it on in sudo llm-provision setup, Optional"
 	case m.Recipe == "flm" && !e.O.NPU:
 		return m.ID + " runs on the NPU, which is off: turn it on in sudo llm-provision setup, Optional"
+	case m.Comfy():
+		return mediaEngineMissing(e, m)
+	}
+	if x, ok := config.EngineOfRecipe(m.Recipe); ok && pulled(m) && !sys.ContainsStr(e.O.Engines, x.Name) {
+		return m.ID + " runs on the " + x.Label + " engine, which is not ticked: tick it in sudo llm-provision setup, Optional"
 	}
 	return ""
 }
@@ -112,16 +117,6 @@ func selectedModels(e *env.Env) []config.Model {
 func defaultOf(list []config.Model) (config.Model, bool) {
 	for _, m := range list {
 		if m.Default {
-			return m, true
-		}
-	}
-	return config.Model{}, false
-}
-
-// helperOf is the recommended helper (helper: true) of a list.
-func helperOf(list []config.Model) (config.Model, bool) {
-	for _, m := range list {
-		if m.Helper {
 			return m, true
 		}
 	}
@@ -219,17 +214,28 @@ func setupRouters(e *env.Env, list []config.Model) {
 	sys.StateSet("routers", string(b))
 }
 
-// helperDevice puts a helper on the external GPU (Vulkan; the iGPU is device 0 by default).
+// helperDevice puts a helper on the external GPU (the iGPU is device 0 by default). It keeps the helper's backend
+// (the user's choice or the fastest measured): ROCm runs on the RX 9070 XT when llama.cpp was built for its
+// architecture (measured: the 4B helper writes 185 t/s on ROCm, 124 on Vulkan). Vulkan otherwise.
 func helperDevice(e *env.Env, o config.ModelOptions) config.ModelOptions {
 	if !e.HW.HaveDGPU {
 		return o
 	}
-	o.Backend = "vulkan"
-	o.Device = "Vulkan1"
-	if e.O.GPUFirst == "egpu" {
-		o.Device = "Vulkan0"
+	_, eg := gpuDevices(e)
+	if o.Backend == "rocm" && !rocmForEGPU(e) {
+		o.Backend = "vulkan"
 	}
+	o.Device = deviceFor(eg, o.Backend)
 	return o
+}
+
+// rocmForEGPU: llama.cpp's ROCm build includes the external GPU's architecture (state llamacpp_targets, written
+// by setup; for example "gfx1151;gfx1201").
+func rocmForEGPU(e *env.Env) bool {
+	if len(e.HW.DGPUs) == 0 || e.HW.DGPUs[0].GFX == "" {
+		return false
+	}
+	return strings.Contains(sys.StateGet("llamacpp_targets"), e.HW.DGPUs[0].GFX)
 }
 
 // setMaxLoaded writes max_loaded_models (Lemonade must be stopped) and remembers it for setup.
@@ -295,19 +301,10 @@ func AgentModels(e *env.Env) []AgentModel {
 	if HelperTarget() != "" { // the fixed name of the main helper (follows the loaded model)
 		out = append(out, AgentModel{ID: HelperRouter, Ctx: 32768, Helper: true})
 	}
-	return out
-}
-
-// Helper is the recommended helper when it is set to install, for verify.
-func Helper(e *env.Env) (config.Model, bool) {
-	config.LoadCatalog(e.O)
-	var l []config.Model
-	for _, m := range e.O.Catalog {
-		if m.Install {
-			l = append(l, m)
-		}
+	if AgentTarget() != "" { // the fixed name of the agent helper (subagent work; follows the loaded model)
+		out = append(out, AgentModel{ID: AgentRouter, Ctx: 32768, Helper: true})
 	}
-	return helperOf(l)
+	return out
 }
 
 // Speech lists the voice and speech-to-text models set to install.
@@ -375,6 +372,3 @@ func setDefaultModel(e *env.Env, list []config.Model) {
 	}
 	sys.StateSet("default_model", def)
 }
-
-// DefaultModel is the Lemonade id of the default chat model this server loads after every start ("" = none).
-func DefaultModel() string { return sys.StateGet("default_model") }

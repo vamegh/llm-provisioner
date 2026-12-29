@@ -201,7 +201,7 @@ func finishInstall(e *env.Env, u string) {
 			fmt.Printf("  The sign-in link (with its login token) is printed by the service: journalctl -u llm-dsh | grep 'dsh web'\n")
 		}
 	}
-	fmt.Printf("  Helper as dsh subagent: in the dsh web UI open Plugins -> Subagent and allow the lemonade route user.Helper (it follows the loaded model's helper).\n")
+	fmt.Printf("  Agent helper as dsh subagent: in the dsh web UI open Plugins -> Subagent and allow the lemonade route user.Agent (it follows the loaded model's agent helper, by default its main helper user.Helper).\n")
 }
 
 // writeUnit writes the systemd service. It starts `llm-provision dsh-run`, which looks up the LAN address at every
@@ -269,9 +269,9 @@ func waitLoginURL(t time.Time, d time.Duration) string {
 }
 
 // WriteProfile writes the Lemonade parts of dsh's web profile (cordis.patch.yml): the provider with the installed
-// models (vision models and routers accept images) and Lemonade's MCP server. Other entries in the file (made in
-// dsh's settings) are kept. Called after every models run. dsh re-reads the provider on the next request, so the
-// service is restarted only when the MCP server entry changed (a restart ends the running sessions and mints a new
+// models (vision models and routers accept images), Lemonade's MCP server and, with ComfyUI, the image MCP server.
+// Other entries in the file (made in dsh's settings) are kept. Called after every models run. dsh re-reads the
+// provider on the next request, so the service is restarted only when an MCP server entry changed (a restart ends the running sessions and mints a new
 // sign-in token).
 func WriteProfile(e *env.Env) { writeProfile(e, true) }
 
@@ -284,7 +284,11 @@ func writeProfile(e *env.Env, restart bool) {
 		return
 	}
 	f := patchFile(u)
-	text, err := profileText(sys.ReadFile(f), e.O.Port, models.AgentModels(e), apiKey())
+	imgPort := 0 // the image MCP server (ComfyUI models) runs only with ComfyUI
+	if e.O.ComfyUI {
+		imgPort = e.O.ImageMCPPort
+	}
+	text, err := profileText(sys.ReadFile(f), e.O.Port, imgPort, models.AgentModels(e), apiKey())
 	if err != nil {
 		sys.Warn("dsh profile %s: %v (left unchanged)", f, err)
 		return
@@ -308,22 +312,23 @@ func writeProfile(e *env.Env, restart bool) {
 	}
 }
 
-// mcpPart is the MCP server row of a profile text ("" when there is none or the text does not parse).
+// mcpPart is the MCP server rows of a profile text ("" when there is none or the text does not parse).
 func mcpPart(text string) string {
 	var doc []map[string]any
 	if yaml.Unmarshal([]byte(text), &doc) != nil {
 		return ""
 	}
+	out := ""
 	for _, row := range doc {
 		ins, _ := row["insert"].([]any)
 		for _, r := range ins {
-			if rm, ok := r.(map[string]any); ok && rm["id"] == mcpRow {
+			if rm, ok := r.(map[string]any); ok && (rm["id"] == mcpRow || rm["id"] == imagesRow) {
 				b, _ := yaml.Marshal(rm)
-				return string(b)
+				out += string(b)
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 // apiKey is the Lemonade API key (written into the MCP server's header; the provider reads LEMONADE_API_KEY from the
@@ -339,14 +344,18 @@ func apiKey() string {
 
 const mcpRow = "mcp-server-lemonade"
 
+// imagesRow is the image MCP server of the ComfyUI models (llm-image-mcp.service), next to Lemonade's.
+const imagesRow = "mcp-server-images"
+
 // defaultRow is dsh's default-model row (dsh-base sets deepseek-official; this profile row wins over it, and dsh's
 // model picker writes it too).
 const defaultRow = "agent-default-model"
 
 // profileText returns the patch file with the managed parts replaced: the llm-pi-ai row's provider "lemonade", an
 // inserted MCP server row and, when the server has user.Default, dsh's default model (agent-default-model:
-// lemonade / user.Default; a model picked in dsh lasts until the next models run). Everything else in cur stays.
-func profileText(cur string, port int, list []models.AgentModel, key string) (string, error) {
+// lemonade / user.Default; a model picked in dsh lasts until the next models run). imgPort > 0 adds the image MCP
+// server's row (ComfyUI on). Everything else in cur stays.
+func profileText(cur string, port, imgPort int, list []models.AgentModel, key string) (string, error) {
 	var doc []map[string]any
 	if strings.TrimSpace(cur) != "" {
 		if err := yaml.Unmarshal([]byte(cur), &doc); err != nil {
@@ -393,7 +402,7 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 		if ins, ok := row["insert"].([]any); ok { // drop our earlier MCP row, keep other inserted rows
 			var keep []any
 			for _, r := range ins {
-				if rm, ok := r.(map[string]any); ok && rm["id"] == mcpRow {
+				if rm, ok := r.(map[string]any); ok && (rm["id"] == mcpRow || rm["id"] == imagesRow) {
 					continue
 				}
 				keep = append(keep, r)
@@ -430,6 +439,13 @@ func profileText(cur string, port int, list []models.AgentModel, key string) (st
 		mcp["headers"] = map[string]any{"Authorization": "Bearer " + key}
 	}
 	out = append(out, map[string]any{"insert": []any{map[string]any{"id": mcpRow, "name": "@deepseek-ai/dsh-mcp-manager/server", "config": mcp}}})
+	if imgPort > 0 {
+		img := map[string]any{"serverName": "images", "transport": "streamable-http", "url": fmt.Sprintf("http://127.0.0.1:%d/mcp", imgPort)}
+		if key != "" {
+			img["headers"] = map[string]any{"Authorization": "Bearer " + key}
+		}
+		out = append(out, map[string]any{"insert": []any{map[string]any{"id": imagesRow, "name": "@deepseek-ai/dsh-mcp-manager/server", "config": img}}})
+	}
 	b, err := yaml.Marshal(out)
 	if err != nil {
 		return "", err

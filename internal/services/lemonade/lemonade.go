@@ -2,6 +2,7 @@
 package lemonade
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
@@ -145,6 +146,22 @@ func CLI(args ...string) error {
 	return cmd.Run()
 }
 
+// LiveConfigSet is `lemonade config set key=value` on the running server, tried again (up to 3 times, after Lemonade answers again) when
+// Lemonade is busy: models --apply once set thenoise.rocm_bin while lemond was still registering models and got "Lemonade server closed the connection or stopped responding".
+func LiveConfigSet(e *env.Env, kv string) error {
+	var err error
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(5 * time.Second)
+			WaitReady(e)
+		}
+		if err = CLI("config", "set", kv); err == nil {
+			return nil
+		}
+	}
+	return err
+}
+
 // ReadJSONMap reads a JSON object file ({} when missing).
 func ReadJSONMap(path string) map[string]any {
 	m := map[string]any{}
@@ -161,6 +178,11 @@ func writeJSONMap(e *env.Env, path string, m map[string]any, owner string) {
 	if e.O.DryRun {
 		sys.Dry("write %s", path)
 		return
+	}
+	if old, err := os.ReadFile(path); err == nil && string(old) == string(b)+"\n" {
+		return // unchanged: no backup, nothing written
+	} else if err == nil {
+		sys.Backup(path) // a copy for llm-provision rollback
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, append(b, '\n'), 0644); err != nil {
@@ -545,6 +567,7 @@ func Configure(e *env.Env) {
 	ensureUserGroups()
 	setupAPIKey(e)
 	Stop()
+	setLoomGPU(e, e.HW.HaveDGPU)
 	host := "localhost"
 	if e.O.Listen == "lan" {
 		host = "0.0.0.0"
@@ -612,6 +635,11 @@ func LoadedModel(e *env.Env) string {
 // Get reads a path of the local Lemonade API (with the API key).
 func Get(e *env.Env, path string) ([]byte, error) { return lemonadeAPI(e, path) }
 
+// oneShot: POSTs to Lemonade do not reuse a kept-alive connection. Lemonade closes the connection after a streamed
+// answer; the next request sent on it in the same few milliseconds (the bench sends its next prompt at once) got
+// "EOF" or "write: broken pipe" without reaching Lemonade (22 runs of one bench: 4096-token, cached and 32k
+// prompts; lemond logged no request). Go retries such a request only when it is idempotent, never a POST.
+
 // Post sends a JSON body to the local Lemonade API and returns the answer.
 func Post(e *env.Env, path string, body any) ([]byte, error) {
 	return PostWait(e, path, body, 60*time.Second)
@@ -625,6 +653,7 @@ func PostWait(e *env.Env, path string, body any, wait time.Duration) ([]byte, er
 	if k := APIKey(); k != "" {
 		req.Header.Set("Authorization", "Bearer "+k)
 	}
+	req.Close = true // a new connection each time: see oneShot
 	resp, err := (&http.Client{Timeout: wait}).Do(req)
 	if err != nil {
 		return nil, err
@@ -635,6 +664,34 @@ func PostWait(e *env.Env, path string, body any, wait time.Duration) ([]byte, er
 		return out, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return out, err
+}
+
+// PostStream sends a JSON body and calls line for every line of the streamed answer (server-sent events) as it
+// arrives, so the caller can time it. An HTTP error returns the start of the body.
+func PostStream(e *env.Env, path string, body any, wait time.Duration, line func(string)) error {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d%s", e.O.Port, path), bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if k := APIKey(); k != "" {
+		req.Header.Set("Authorization", "Bearer "+k)
+	}
+	req.Close = true // oneShot
+	resp, err := (&http.Client{Timeout: wait}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
+		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, sys.FirstLines(string(out), 3))
+	}
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line(sc.Text())
+	}
+	return sc.Err()
 }
 
 // MinRegisterVersion is the oldest Lemonade that can register model files by path (source local_path).

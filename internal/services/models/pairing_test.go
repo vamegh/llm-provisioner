@@ -55,8 +55,8 @@ func TestHelperChoice(t *testing.T) {
 	if !p[0].Self || p[0].Chosen {
 		t.Fatalf("default main helper is the model itself: %+v", p[0])
 	}
-	if p[1].Model.ID != h.ID || p[1].Place != placeIGPU {
-		t.Fatalf("default vision helper of a model without vision: the smallest vision model that fits: %+v", p[1])
+	if p[2].Model.ID != h.ID || p[2].Place != placeIGPU {
+		t.Fatalf("default vision helper of a model without vision: the smallest vision model that fits: %+v", p[2])
 	}
 	c := helperCandidates(e, rows, big, roleMain)
 	if !c[0].Self {
@@ -77,8 +77,8 @@ func TestHelperChoice(t *testing.T) {
 	small.Helpers = &config.HelperSet{Main: h.ID}
 	rows[0] = small
 	p = resolveHelpers(e, rows, small)
-	if p[0].Model.ID != h.ID || !p[0].Fits || p[1].Model.ID != h.ID || !strings.Contains(p[1].Why, "main helper has vision") {
-		t.Fatalf("chosen main helper, vision from it: %+v / %+v", p[0], p[1])
+	if p[0].Model.ID != h.ID || !p[0].Fits || p[2].Model.ID != h.ID || !strings.Contains(p[2].Why, "main helper has vision") {
+		t.Fatalf("chosen main helper, vision from it: %+v / %+v", p[0], p[2])
 	}
 	if n, _ := loadedAtOnce(e, rows); n != 2 {
 		t.Errorf("main model + one helper: %d", n)
@@ -106,8 +106,8 @@ func TestHelperChoice(t *testing.T) {
 	// built in: vision of a model with vision
 	vis := catalogModel(t, "unsloth-flashnext-q4kxl")
 	vis.Install = true
-	if p := resolveHelpers(e, append(rows, vis), vis); !p[1].BuiltIn {
-		t.Errorf("Flash-Next has vision built in: %+v", p[1])
+	if p := resolveHelpers(e, append(rows, vis), vis); !p[2].BuiltIn {
+		t.Errorf("Flash-Next has vision built in: %+v", p[2])
 	}
 }
 
@@ -144,7 +144,7 @@ func TestRouters(t *testing.T) {
 
 // user.Helper sends every request to one model; the loaded main model is the unpinned chat model.
 func TestHelperRouterAndLoadedMain(t *testing.T) {
-	p := helperRouterPolicy("user.X")
+	p := helperRouterPolicy("user.X", "")
 	rt := p["routing"].(map[string]any)
 	if p["model_name"] != HelperRouter || rt["default_model"] != "user.X" || len(rt["rules"].([]any)) != 1 {
 		t.Fatalf("policy: %+v", p)
@@ -189,12 +189,27 @@ func TestDefaultRouterPolicy(t *testing.T) {
 	if p["model_name"] != DefaultRouter || rt["default_model"] != "user.a" || len(p["components"].([]string)) != 1 {
 		t.Fatalf("policy %+v", p)
 	}
-	if helperRouterPolicy("user.h")["model_name"] != HelperRouter { // the copy must not change the helper's policy
+	if helperRouterPolicy("user.h", "")["model_name"] != HelperRouter { // the copy must not change the helper's policy
 		t.Fatal("helper policy changed")
 	}
 	v := defaultRouterPolicy("user.a", "user.v")
 	r := v["routing"].(map[string]any)["rules"].([]any)[0].(map[string]any)
 	if r["route_to"] != "user.v" || r["match"].(map[string]any)["has_images"] != true {
 		t.Fatalf("vision rule %+v", r)
+	}
+}
+
+func TestHelperRouterImages(t *testing.T) {
+	p := helperRouterPolicy("user.lfm", "user.4b")
+	r := p["routing"].(map[string]any)
+	rules := r["rules"].([]any)
+	if len(rules) != 2 || rules[0].(map[string]any)["route_to"] != "user.4b" || rules[1].(map[string]any)["route_to"] != "user.lfm" {
+		t.Fatalf("rules %v", rules)
+	}
+	if c := p["components"].([]string); len(c) != 2 {
+		t.Fatalf("components %v", c)
+	}
+	if rs := helperRouterPolicy("user.4b", "user.4b")["routing"].(map[string]any)["rules"].([]any); len(rs) != 1 {
+		t.Fatalf("self image rule: %v", rs)
 	}
 }
