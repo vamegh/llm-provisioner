@@ -34,8 +34,8 @@ const (
 var roleLabel = map[string]string{roleMain: "Main helper", roleAgent: "Agent helper", roleVision: "Vision", roleVoice: "Voice", roleSTT: "Speech to text"}
 
 var roleJob = map[string]string{
-	roleMain:   "chat titles and summaries (OpenCode), and subagent work when the agent helper is the default",
-	roleAgent:  "subagent and explore work: OpenCode's explore agent and the helper subagent, DeepSeek Harness subagents (a stronger model than the main helper, which keeps titles and summaries)",
+	roleMain:   "session titles (OpenCode), and everything the agent helper does when that is the default",
+	roleAgent:  "subagent work and session summaries: OpenCode's helper, explore and general subagents, DeepSeek Harness subagents (a stronger model than the main helper, which keeps the session titles)",
 	roleVision: "requests with images, when the model has no vision",
 	roleVoice:  "text to speech (Lemonade's MCP voice tool)",
 	roleSTT:    "speech to text (Lemonade's MCP transcription tool)",

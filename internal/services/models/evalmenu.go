@@ -603,6 +603,9 @@ func (m *menu) toggleDefault() {
 	if r.Default {
 		r.Default = false
 		m.msg = r.ID + " is no longer the default"
+		if back := m.keepDefault(r.ID); back != "" {
+			m.msg += "; " + back + " stays the default"
+		}
 		return
 	}
 	if m.fit(*r) == setNever { // it would fail at every Lemonade start
@@ -619,11 +622,15 @@ func (m *menu) toggleDefault() {
 			return
 		}
 	}
+	was, _ := m.defaultChange()
 	for i := range m.rows {
 		m.rows[i].Default = false
 	}
 	r.Default = true
 	m.msg = r.ID + " becomes the default on apply: loaded after every Lemonade start; OpenCode and DeepSeek Harness start with it"
+	if was != "" && was != r.ID {
+		m.msg = r.ID + " becomes the default on apply, instead of " + was + " (until then " + was + " stays the default; one step on, [ ], gives it back)"
+	}
 	if !kvKnown(*r) && ctxOf(*r) > r.Options.Ctx {
 		m.msg = r.ID + " becomes the default on apply. Warning: " + kvUnknownMsg(*r, ctxOf(*r))
 	}
@@ -647,10 +654,41 @@ func (m *menu) cycleInst() {
 		id := r.ID // toggleInstall can drop an engine row from the rows
 		r.Default = false
 		m.toggleInstall()
-		if i := m.rowIndex(id); (i < 0 || !m.rows[i].Install) && m.orig[id].Default {
-			m.msg = id + " is no longer the default; on apply it is removed and no model is loaded at start"
+		back := m.keepDefault(id)
+		switch {
+		case back != "":
+			m.msg += "; " + back + " stays the default"
+		case m.orig[id].Default:
+			m.msg = id + " is no longer the default; on apply it is removed and no model is loaded at start (apply asks first)"
 		}
 	}
+}
+
+// keepDefault gives the default back to the model that was the default when the menu opened, when the model that
+// just lost it (gone) only had it as a pending change: the INST cycle passes [D] on the way to [ ], and taking a
+// model through [D] to remove it must not leave the machine without a default. It returns that model's id, "" when
+// nothing changed (another model is the default, gone was the default itself, or the old default is not installed).
+func (m *menu) keepDefault(gone string) string {
+	for _, r := range m.rows {
+		if r.Default {
+			return ""
+		}
+	}
+	was := ""
+	for _, r := range m.rows {
+		if m.orig[r.ID].Default {
+			was = r.ID
+		}
+	}
+	if was == "" || was == gone {
+		return ""
+	}
+	if i := m.rowIndex(was); i >= 0 && m.rows[i].Install {
+		m.rows[i].Default = true
+		m.rebuild()
+		return was
+	}
+	return ""
 }
 
 // defaultChange is the default model before and after the pending changes ("" = none).

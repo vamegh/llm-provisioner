@@ -1221,11 +1221,11 @@ func (m *menu) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 				m.toggleDisk()
 			case colCtx:
 				m.openCtx()
-			case colHelper, colSpeed, colSlots, colSamp, colRank, colPPL:
+			case colHelper, colBackend, colSpeed, colSlots, colSamp, colRank, colPPL:
 				m.helperRole = ""
 				m.openAct()
 			default:
-				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, HELPER, DISK, CONTEXT, SLOTS, SAMP, BENCH, EVAL and PPL"
+				m.msg = colNames[m.col] + " is information only (the help panel explains it); Enter changes INST, BACKEND, HELPER, DISK, CONTEXT, SLOTS, SAMP, BENCH, EVAL and PPL"
 			}
 		}
 	case " ", "x":
@@ -2086,6 +2086,11 @@ func (m *menu) filterLines() []string {
 func (m *menu) applyLines() []string {
 	add, move, del, ctx := m.changes()
 	l := []string{""}
+	if was, now := m.defaultChange(); was != "" && now == "" { // first, so it is not missed
+		l = append(l, "  "+stBad.Bold(true).Render("NO DEFAULT MODEL: "+was+" stops being the default."),
+			"  "+stBad.Render("user.Default is deleted: OpenCode and DeepSeek Harness have no default model and nothing is loaded at start."),
+			"  "+stDim.Render("n / Esc, then [D] on a model's INST, to keep one."), "")
+	}
 	sec := func(t string, st lipgloss.Style, c []change) {
 		if len(c) == 0 {
 			return
@@ -2177,7 +2182,11 @@ func (m *menu) footer() []string {
 		p = append(p, stVal.Render("reserve changed"))
 	}
 	if was, now := m.defaultChange(); was != now {
-		p = append(p, stVal.Render("default changed"))
+		if now == "" {
+			p = append(p, stBad.Render("NO default model"))
+		} else {
+			p = append(p, stVal.Render("default changed"))
+		}
 	}
 	if len(p) == 0 {
 		f1 += stDim.Render("No pending changes")
@@ -2651,7 +2660,7 @@ func (m *menu) helpApply() string {
 }
 
 func (m *menu) helpUpdateButton() string {
-	return "Update: newer versions of the installed models (files changed on Hugging Face; for the models Lemonade downloaded, a newer version in its registry; the NPU model can only be pulled again), updated when you confirm, and new models from Hugging Face by kind: llama.cpp (GGUF), vLLM, speech to text, voice. Each list shows the most downloaded models that fit this machine, with their publishers; a model you choose is added to this menu (not installed). The publisher safe list is set there too.\n\nA model the installed llama.cpp cannot load is marked; build a newer llama.cpp with Update in sudo llm-provision setup."
+	return "Update: newer versions of the installed models (files changed on Hugging Face; for the models Lemonade downloaded, a newer version in its registry; the NPU model can only be pulled again), updated when you confirm, new models from Hugging Face by kind: llama.cpp (GGUF), vLLM, speech to text, voice; and the Lemonade engine models of its own registry (Loom, Halogen, DS4, Gufo, Strata) for the installed engines. Each list shows the most downloaded models that fit this machine, with their publishers; a model you choose is added to this menu (not installed). The publisher safe list is set there too.\n\nA model the installed llama.cpp cannot load is marked; build a newer llama.cpp with Update in sudo llm-provision setup."
 }
 
 func (m *menu) helpUpdateItem() string {

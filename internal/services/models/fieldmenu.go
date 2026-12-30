@@ -400,7 +400,7 @@ func (m *menu) backendText(r config.Model) string {
 func (m *menu) helpBackend(r config.Model) string {
 	var b strings.Builder
 	b.WriteString(hdr(r.ID) + "\n\n")
-	b.WriteString("BACKEND: what runs the model. ROCm or Vulkan: llama.cpp on the GPU (choose under BENCH; the default is the faster one llm-provision bench measured). " +
+	b.WriteString("BACKEND: what runs the model. ROCm or Vulkan: llama.cpp on the GPU (the default is the faster one llm-provision bench measured). " +
 		"An engine name (gufo, nathanw, ...): an engine row, the same files as the model above it run by one of Lemonade's container engines on the iGPU. " +
 		"A Lemonade backend (vllm, flm, kokoro, ...): a model Lemonade downloads and runs itself.\n\n")
 	switch {
@@ -412,10 +412,11 @@ func (m *menu) helpBackend(r config.Model) string {
 	default:
 		be, why := m.backendInUse(r)
 		fmt.Fprintf(&b, "In use: %s (%s).\n", stVal.Render(be), why)
-		b.WriteString("Another engine for the same files: tick it under BENCH; it becomes a row of its own under this model.\n")
+		b.WriteString("Enter (here or on BENCH): choose ROCm, Vulkan or the fastest measured; the GPU")
 		if m.e.HW.HaveDGPU {
-			b.WriteString("The GPU it runs and is benchmarked on (automatic, the iGPU or the external GPU): GPU under BENCH (·eGPU = the external GPU).\n")
+			b.WriteString(" (automatic, the iGPU or the external GPU; ·eGPU = the external GPU)")
 		}
+		b.WriteString("; and tick another engine for the same files: it becomes a row of its own under this model. To run the model on that engine, make the row the default (INST: [D]).\n")
 	}
 	return b.String()
 }
@@ -745,7 +746,7 @@ func (m *menu) openAct() {
 			return
 		}
 		m.acts = m.helperActs(r)
-	case colSpeed:
+	case colSpeed, colBackend: // BACKEND opens the same choices: backend, GPU, engines, the benchmark
 		if !servedChat(*r) && !r.Media() {
 			m.msg = r.ID + " is not a chat, image or video model: the benchmark measures those"
 			return
