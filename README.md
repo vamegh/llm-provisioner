@@ -34,7 +34,7 @@ laptop or desktop to use the server, its helpers and the image models through MC
   your choice or is split over both.
 - **A models menu** to choose, download, move, update and remove models, with the memory, speed and context each
   needs on this machine, the sampling settings of each model, and its test results.
-- **Helpers for each chat model**: a model for titles and summaries, an agent helper for subagent work, image input
+- **Helpers for each chat model**: a model for session titles, an agent helper for subagent work and session summaries, image input
   for models without vision, voice (text to speech) and speech to text, chosen per model, all through the same API.
 - **Image and video models**: ComfyUI with built-in workflows, and Lemonade's TheNoise and stable-diffusion.cpp
   engines, each model on the GPU you choose, available to OpenCode and DeepSeek Harness through MCP.
@@ -227,7 +227,8 @@ after asking; the files stay with the model). In the config file a row keeps onl
 ```
 
 The models only an engine runs (Halogen's `.hgn` builds, DS4's GGUFs, the ROCmFP4 builds, Loom's packages,
-Strata's Qwen builds) are separate `lemonade-*` entries, grouped as "Lemonade engines (iGPU)". Loom and Strata get
+Strata's Qwen builds) are separate `lemonade-*` entries, grouped as "Lemonade engines (iGPU)"; the Update menu's
+"Lemonade engine models" adds more of them from Lemonade's registry. Loom and Strata get
 no engine rows: Lemonade registers a Loom model only as a whole package, and refuses a split GGUF for Strata.
 
 ### The Update menu
@@ -240,7 +241,8 @@ no engine rows: Lemonade registers a Loom model only as a whole package, and ref
   models Lemonade downloaded, a newer version in its registry (Lemonade does not check the NPU model: it is listed
   so it can be pulled again). They come ticked, except the NPU model; Enter downloads the newer files of the ticked
   models and registers them again.
-- **New models by kind:** llama.cpp (GGUF), vLLM, speech to text (whisper.cpp files), voice (Kokoro). Each lists
+- **New models by kind:** llama.cpp (GGUF), vLLM, speech to text (whisper.cpp files), voice (Kokoro) from Hugging
+  Face, and Lemonade engine models (below). Each lists
   the most downloaded models that fit this machine, 100 per page (`<` `>` change the page), up to 1,000. The repos
   of the model's maker (★: the account that published the original model, or Hugging Face and ggml-org) come
   first. ← → move between the fields of a row: Enter on DOWNLOADS, SIZE or UPDATED sorts one way, the other way,
@@ -255,7 +257,14 @@ no engine rows: Lemonade registers a Loom model only as a whole package, and ref
   "IQ3_XXS + n-gram BF16". The table is downloaded once into a folder the repo's builds share and linked in as the
   model's second file. Draft models (DFlash, EAGLE, MTP) are not listed as builds.
 - **`[+]`** marks a model that already has a build in the models menu. It stays in the list, so you can add another
-  build of it; its builds show `[+] ... in the models menu as <id>` and cannot be added twice.
+  build of it; its builds show `[+] ... in the models menu as <id>` and cannot be added twice. Enter on a `[+]`
+  build marks it `[-]`: it is removed from the models menu (and the config file) when you leave the Update menu
+  (Enter again keeps it). Only entries that are not installed can be removed (uninstall first: INST `[ ]`, then
+  apply), and the models that come with the tool's catalog stay.
+- **Lemonade engine models:** the chat models of Lemonade's own registry for the engines installed in setup (Loom
+  packages, Halogen's `.hgn` builds, the GGUFs DS4 and Gufo pin, Strata's builds) that fit the iGPU, grouped by
+  engine (PUBLISHER is the engine; Enter on it shows one engine's models). Enter shows a model's card; a ticked model
+  becomes a `lemonade-*` entry in the models menu, and Lemonade downloads it on apply. The safe list does not apply.
 - **The safe list:** on, new models come only from its ticked publishers; off, from every publisher. Its screen
   lists every publisher on it, ticked or not (space ticks or unticks); the empty line at the bottom adds one by
   its Hugging Face name. Saved in the config file (`publisher_safe_list`, `trusted_publishers`,
@@ -266,7 +275,7 @@ in setup.
 
 ### Helpers, images, voice and speech to text
 
-- **Helpers, per chat model (HELPER field):** Enter lists its roles: the main helper (titles and summaries), the
+- **Helpers, per chat model (HELPER field):** Enter lists its roles: the main helper (session titles), the
   agent helper (subagent and explore work), vision (image requests when the model has no vision), voice and speech
   to text. A role the model has built in is shown as built in. Enter on a role lists only models that run next to it
   without either being unloaded, best place first: the external GPU, the NPU, then the iGPU's memory.
@@ -274,7 +283,7 @@ in setup.
     behind your own requests and are slow on a big model. The recommended helper is Qwen3.5-4B (tested as one:
     small, fast, vision, thinking off); it is listed right after "this model itself" when it fits.
   - The default agent helper is the main helper (no extra memory). Choose a stronger model to do the subagent work
-    while the main helper keeps titles and summaries.
+    and session summaries while the main helper keeps the titles.
   - Clients call the helpers by fixed names: `user.Helper` (main helper) and `user.Agent` (agent helper).
     `llm-helper` checks the loaded model every 2 seconds, points both at that model's helpers and keeps its helpers
     loaded (pinned); with no model loaded it uses the default model's helpers. When the helper has no vision, image
@@ -403,8 +412,9 @@ panels (again: the next model), Esc all models, `p` pauses, `r` resets the graph
 
 - **OpenCode:** `llm-client --url http://<server>:13305` installs OpenCode if needed and writes its configuration
   (`~/.config/opencode/`, the old files are backed up): the server's models (`user.Default` is OpenCode's default;
-  `--default MODEL` chooses another), the helper agents (the `helper` and `explore` subagents call `user.Agent`,
-  the title and summary agents `user.Helper`; a server without `user.Agent` gets `user.Helper` for all), Lemonade's
+  `--default MODEL` chooses another), the helper agents (the `helper`, `explore` and `general` subagents and the
+  session summaries call `user.Agent`, the session titles `user.Helper`; context compaction stays on the chat model;
+  a server without `user.Agent` gets `user.Helper` for all), Lemonade's
   MCP server and, when it answers, the image MCP server. Run it again after you change the models. Other flags:
   `--api-key`, `--image-mcp-port` (default 13307; 0 = do not add it), `--no-install`, `--dry-run`.
 - **Hermes Agent:** when [Hermes Agent](https://github.com/NousResearch/hermes-agent) is installed (`~/.hermes` or the

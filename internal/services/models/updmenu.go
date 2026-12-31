@@ -80,6 +80,9 @@ func (m *menu) added(repo string) map[string]string {
 		if strings.EqualFold(rp, repo) {
 			out[v] = r.ID
 		}
+		if r.Pull != "" && r.Pull == repo { // a Lemonade registry model (engine models: the list's id is the registry name)
+			out[""] = r.ID
+		}
 	}
 	return out
 }
@@ -127,6 +130,7 @@ type hubState struct {
 	dcur   int
 
 	chosen  map[string]chosenBuild // buildKey(repo, build) -> a ticked build (several per model can be ticked)
+	remove  map[string]bool        // models menu entries marked [-]: removed from the models menu when the Update menu is left
 	loading string
 	gen     int
 	lists   map[string][]hubModel // loaded lists by key
@@ -180,10 +184,94 @@ func (m *menu) closeHub() {
 		delete(h.chosen, k)
 	}
 	m.md = mdNone
+	var gone []string
+	for id := range h.remove {
+		if m.removeEntry(id) {
+			gone = append(gone, id)
+		}
+	}
+	h.remove = map[string]bool{}
+	sort.Strings(gone)
+	var msg []string
 	if n > 0 {
 		sort.Strings(ids)
-		m.msg = fmt.Sprintf("%d model(s) added to the models menu, not installed (tick them to install): %s", n, strings.Join(ids, ", "))
+		msg = append(msg, fmt.Sprintf("%d model(s) added to the models menu, not installed (tick them to install): %s", n, strings.Join(ids, ", ")))
 	}
+	if len(gone) > 0 {
+		msg = append(msg, fmt.Sprintf("%d removed from the models menu: %s", len(gone), strings.Join(gone, ", ")))
+	}
+	if len(msg) > 0 {
+		m.msg = strings.Join(msg, "; ")
+	}
+}
+
+// whyKeep is why a models menu entry cannot be removed from the list ("" = it can): it (or one of its engine rows)
+// is installed or ticked to install, or it comes with the tool.
+func (m *menu) whyKeep(id string) string {
+	for _, r := range m.rows {
+		if r.ID != id && !(r.IsRow() && r.Base == id) {
+			continue
+		}
+		if r.Install || m.orig[r.ID].Install || recordedDisk(r.ID) != "" {
+			return r.ID + " is installed (or ticked to install): uninstall it first (models menu: INST to [ ], then a to apply), then remove it here"
+		}
+	}
+	for _, t := range config.TemplateCatalog() {
+		if t.ID == id {
+			return id + " comes with the tool's catalog: it stays in the models menu (not installed)"
+		}
+	}
+	return ""
+}
+
+// toggleRemove marks or unmarks a models menu entry for removal ([-]), when it can be removed.
+func (m *menu) toggleRemove(id string) {
+	h := m.hub
+	if h.remove == nil {
+		h.remove = map[string]bool{}
+	}
+	switch {
+	case h.remove[id]:
+		delete(h.remove, id)
+		m.msg = id + " stays in the models menu"
+	case m.whyKeep(id) != "":
+		m.msg = m.whyKeep(id)
+	default:
+		h.remove[id] = true
+		m.msg = id + " marked [-]: removed from the models menu when you leave the Update menu (Enter again keeps it)"
+	}
+}
+
+// removeEntry takes a not-installed entry and its engine rows out of the models menu and the config file.
+func (m *menu) removeEntry(id string) bool {
+	if m.whyKeep(id) != "" {
+		return false
+	}
+	drop := func(r config.Model) bool { return r.ID == id || (r.IsRow() && r.Base == id) }
+	e := m.e
+	var keep []config.Model
+	for _, r := range e.O.ModelCatalog {
+		if !drop(r) {
+			keep = append(keep, r)
+		}
+	}
+	if len(keep) == len(e.O.ModelCatalog) {
+		return false
+	}
+	e.O.ModelCatalog = keep
+	config.SaveQuiet(e.O)
+	config.LoadCatalog(e.O)
+	var rows []config.Model
+	for _, r := range m.rows {
+		if drop(r) {
+			delete(m.orig, r.ID)
+			continue
+		}
+		rows = append(rows, r)
+	}
+	m.rows = rows
+	m.rebuild()
+	return true
 }
 
 // homeItems are the lines of the first screen.
@@ -218,6 +306,7 @@ func (m *menu) loadList(kind, pub string, forPubs bool) tea.Cmd {
 	switch {
 	case pub != "":
 		authors = []string{pub}
+	case kind == hubEngineKind: // Lemonade's registry: the safe list of Hugging Face publishers does not apply
 	case !forPubs && m.e.O.PublisherSafeList:
 		authors = m.e.O.TrustedPublishers
 		if len(authors) == 0 {
@@ -228,6 +317,9 @@ func (m *menu) loadList(kind, pub string, forPubs bool) tea.Cmd {
 	h.gen++
 	gen, e := h.gen, m.e
 	h.loading = "reading the most downloaded " + hubKindLabel(kind) + " from Hugging Face ..."
+	if kind == hubEngineKind {
+		h.loading = "reading Lemonade's model registry ..."
+	}
 	return func() tea.Msg {
 		l, err := hubList(e, kind, authors)
 		return hubListMsg{gen: gen, key: key, list: l, err: err, pubs: forPubs}
@@ -356,7 +448,7 @@ func (m *menu) curPublisher() string {
 // pubInfoCmd fetches the details of the publisher under the cursor when they are not known yet.
 func (m *menu) pubInfoCmd() tea.Cmd {
 	name := m.curPublisher()
-	if name == "" {
+	if name == "" || m.hub.kind == hubEngineKind { // engine models: the "publisher" is the engine, not a Hugging Face account
 		return nil
 	}
 	pubCacheMu.Lock()
@@ -649,7 +741,7 @@ func (m *menu) keyHubDetail(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if h.dcur < len(d.Builds) {
 			b := d.Builds[h.dcur]
 			if id := m.addedID(d.Model.ID, b.Name); id != "" {
-				m.msg = b.Name + " is in the models menu already (" + id + ")"
+				m.toggleRemove(id)
 			} else if k := buildKey(d.Model.ID, b.Name); h.chosen[k].d != nil {
 				delete(h.chosen, k)
 				m.msg = b.Name + " unticked"
@@ -858,6 +950,9 @@ func (m *menu) homeLines() []string {
 		case "pubs":
 			t = fmt.Sprintf("The publishers on the safe list (%d ticked): %s", len(m.e.O.TrustedPublishers), stDim.Render(sys.OrStr(strings.Join(m.e.O.TrustedPublishers, ", "), "none")))
 		default:
+			if it == hubEngineKind {
+				l = append(l, "", "  "+stHead.Render("New models from Lemonade's registry")+stDim.Render("  (for the installed engines, that fit the iGPU)"))
+			}
 			t = hubKindLabel(it)
 			if it == "vllm" && !m.e.O.VLLM {
 				t += stDim.Render("   (vLLM is off in setup: they can be added, not installed)")
@@ -879,6 +974,8 @@ func (m *menu) listHubLines(w, hgt int) []string {
 		switch {
 		case h.search != "":
 			msg = "  No model matches the search (Esc clears it)"
+		case h.kind == hubEngineKind:
+			msg = "  No Lemonade engine model fits this machine (install engines in sudo llm-provision setup, Optional; they run on the iGPU)"
 		case h.pub == "" && m.e.O.PublisherSafeList:
 			msg += " from the ticked publishers of the safe list (switch the safe list off, or tick publishers)"
 		}
@@ -920,8 +1017,13 @@ func (m *menu) listHubLines(w, hgt int) []string {
 		check := "[ ]"
 		if ticked {
 			check = "[x]"
-		} else if len(m.added(x.ID)) > 0 {
+		} else if a := m.added(x.ID); len(a) > 0 {
 			check = "[+]"
+			for _, id := range a {
+				if h.remove[id] {
+					check = "[-]"
+				}
+			}
 		}
 		mark := " "
 		if x.Official {
@@ -933,7 +1035,7 @@ func (m *menu) listHubLines(w, hgt int) []string {
 			mark += " "
 		}
 		size := "?"
-		if x.SizeGB > 0 {
+		if x.SizeGB >= 0.05 { // below that the repo's parameter count is wrong or missing
 			size = fmt.Sprintf("%.0f GB", x.SizeGB)
 			if x.SizeGB < 1 {
 				size = fmt.Sprintf("%.1f GB", x.SizeGB)
@@ -942,7 +1044,11 @@ func (m *menu) listHubLines(w, hgt int) []string {
 				size = "~" + size
 			}
 		}
-		cells := [ucN]string{check, mark + " " + fitW(x.ID, mw-3), fitW(x.Author, 16), short1(x.Downloads), size, x.Updated}
+		downloads := short1(x.Downloads)
+		if h.kind == hubEngineKind { // Lemonade's registry has no download counts
+			downloads = "-"
+		}
+		cells := [ucN]string{check, mark + " " + fitW(x.ID, mw-3), fitW(x.Author, 16), downloads, size, x.Updated}
 		var b strings.Builder
 		for c := 0; c < ucN; c++ {
 			t := fmt.Sprintf("%-*s", widths[c], cells[c])
@@ -962,7 +1068,7 @@ func (m *menu) listHubLines(w, hgt int) []string {
 		rows = append(rows, pre+b.String())
 	}
 	body := window(rows, h.cur-from, &h.top, hgt-3)
-	return append(append([]string{head}, body...), "", stDim.Render("  ★ made by the model's maker   ✓ on the safe list   [x] ticked (added when you leave the Update menu)   [+] has a build in the models menu"))
+	return append(append([]string{head}, body...), "", stDim.Render("  ★ made by the model's maker   ✓ on the safe list   [x] ticked (added when you leave the Update menu)   [+] has a build in the models menu   [-] marked for removal"))
 }
 
 func (m *menu) pubLines(hgt int) []string {
@@ -1014,10 +1120,16 @@ func (m *menu) detailLines(w, hgt int) []string {
 			id := m.addedID(x.ID, b.Name)
 			if id != "" {
 				box = stVal.Render("[+]")
+				if h.remove[id] {
+					box = stBad.Render("[-]")
+				}
 			}
 			t := fmt.Sprintf("%s %-40s %8.1f GB", box, fitW(b.Name, 40), b.SizeGB)
-			if id != "" {
-				t += stDim.Render("   in the models menu as " + id)
+			switch {
+			case id != "" && h.remove[id]:
+				t += stBad.Render("   " + id + ": removed from the models menu when you leave")
+			case id != "":
+				t += stDim.Render("   in the models menu as " + id + " (Enter removes it from there)")
 			}
 			if b.Default {
 				t += stDim.Render("   the tool's usual pick")
@@ -1121,6 +1233,21 @@ func (m *menu) hubHelpPubs() (string, string) {
 func (m *menu) hubModelHelp(x hubModel) string {
 	var b strings.Builder
 	b.WriteString(hdr(x.ID) + "\n")
+	if m.hub.kind == hubEngineKind { // Lemonade's registry: no Hugging Face numbers
+		eng, _ := config.EngineOfRecipe(x.Recipe)
+		fmt.Fprintf(&b, "Engine: %s (Lemonade downloads and runs it, on the iGPU)\nDownloads: %s\n", stVal.Render(eng.Label), stVal.Render(x.Checkpoint))
+		if x.SizeGB > 0 {
+			fmt.Fprintf(&b, "Size: %s, needs about %s\n", stVal.Render(fmt.Sprintf("%.1f GB", x.SizeGB)), stVal.Render(fmt.Sprintf("%d GiB", ramOf(x.SizeGB))))
+		}
+		if x.Ctx > 0 {
+			fmt.Fprintf(&b, "Context: %s\n", stVal.Render(ctxStr(x.Ctx)))
+		}
+		if len(x.Labels) > 0 {
+			fmt.Fprintf(&b, "Lemonade's labels: %s\n", stVal.Render(strings.Join(x.Labels, ", ")))
+		}
+		b.WriteString(stDim.Render("Enter shows its card; Enter there ticks it. A ticked model becomes a lemonade-* entry in the models menu (not installed); apply lets Lemonade download it.") + "\n")
+		return b.String()
+	}
 	fmt.Fprintf(&b, "Publisher: %s", stVal.Render(x.Author))
 	if x.Official {
 		b.WriteString(stOK.Render("  ★ made by the model's maker"))
@@ -1175,11 +1302,21 @@ func (m *menu) detailHelp() string {
 		default:
 			b.WriteString(" Lemonade downloads it when you install it in the models menu.")
 		}
+		if id := m.addedID(d.Model.ID, x.Name); id != "" {
+			fmt.Fprintf(&b, "\n\nIt is in the models menu as %s. Enter marks it [-] to remove it from there (and from the config file) when you leave the Update menu", stVal.Render(id))
+			if why := m.whyKeep(id); why != "" {
+				b.WriteString(", but not now: " + why)
+			}
+			b.WriteString(".")
+		}
 	}
 	return b.String()
 }
 
 func (m *menu) pubHelp(name string) string {
+	if m.hub != nil && m.hub.kind == hubEngineKind {
+		return ""
+	}
 	pubCacheMu.Lock()
 	p, ok := pubCache[name]
 	pubCacheMu.Unlock()

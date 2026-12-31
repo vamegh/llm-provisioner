@@ -438,10 +438,39 @@ func writeState(d stateDoc) {
 	if os.WriteFile(tmp, append(b, '\n'), 0644) == nil {
 		_ = os.Rename(tmp, StatePath)
 	}
+	stateCache.Lock()
+	stateCache.path = "" // read again on the next StateGet
+	stateCache.Unlock()
 }
 
 // StateGet returns a saved value ("" if none).
-func StateGet(k string) string { return readState().Values[k] }
+func StateGet(k string) string { return stateCached().Values[k] }
+
+// stateCache is the parsed state file for the readers, kept while the file's path, size and modification time stay
+// the same. The models menu asks for a value per row on every key (recordedDisk); the file has grown to a few hundred
+// KB, and parsing it each time made a key take about 0.3 s. Writers parse the file again (readState).
+var stateCache struct {
+	sync.Mutex
+	path  string
+	size  int64
+	mtime time.Time
+	doc   stateDoc
+}
+
+func stateCached() stateDoc {
+	st, err := os.Stat(StatePath)
+	if err != nil {
+		return readState()
+	}
+	stateCache.Lock()
+	defer stateCache.Unlock()
+	if stateCache.path == StatePath && stateCache.size == st.Size() && stateCache.mtime.Equal(st.ModTime()) {
+		return stateCache.doc
+	}
+	d := readState()
+	stateCache.path, stateCache.size, stateCache.mtime, stateCache.doc = StatePath, st.Size(), st.ModTime(), d
+	return d
+}
 
 // StateSet saves a value (not in dry-run mode).
 func StateSet(k, v string) {
@@ -451,7 +480,7 @@ func StateSet(k, v string) {
 }
 
 // StateApplied returns the settings of the last successful run (JSON), or nil.
-func StateApplied() []byte { return readState().Applied }
+func StateApplied() []byte { return stateCached().Applied }
 
 // SetStateApplied saves the settings of this run (JSON).
 func SetStateApplied(b []byte) {
@@ -464,9 +493,41 @@ func SetStateApplied(b []byte) {
 var httpClient = &http.Client{Timeout: 60 * time.Second}
 
 func HTTPGet(url string, headers map[string]string) ([]byte, error) {
+	b, wait, err := httpGetOnce(url, headers)
+	if wait > 0 && wait <= rateLimitWaitMax { // rate limited (Hugging Face: 500 API requests per 5 minutes without a token): wait for the window, once
+		time.Sleep(wait)
+		b, _, err = httpGetOnce(url, headers)
+	}
+	if err != nil && wait > rateLimitWaitMax {
+		err = fmt.Errorf("%v (rate limited: try again in %s, or set HF_TOKEN for Hugging Face's higher limit)", err, wait.Round(time.Second))
+	}
+	return b, err
+}
+
+// rateLimitWaitMax is the longest HTTPGet waits for a rate limit window before it gives up.
+var rateLimitWaitMax = 60 * time.Second
+
+// retryAfter is how long an HTTP 429 answer asks to wait: Retry-After (seconds), else the t= of Hugging Face's
+// RateLimit header ("api";r=0;t=42); 0 when it says nothing (then 5 s).
+func retryAfter(h http.Header) time.Duration {
+	if n, err := strconv.Atoi(strings.TrimSpace(h.Get("Retry-After"))); err == nil && n >= 0 {
+		return time.Duration(n+1) * time.Second
+	}
+	for _, part := range strings.Split(h.Get("RateLimit"), ";") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(part), "t="); ok {
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				return time.Duration(n+1) * time.Second
+			}
+		}
+	}
+	return 5 * time.Second
+}
+
+// httpGetOnce is one GET; wait > 0 when the server answered 429 (how long it asks to wait).
+func httpGetOnce(url string, headers map[string]string) ([]byte, time.Duration, error) {
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("User-Agent", "llm-provisioner/"+Version)
 	for k, v := range headers {
@@ -474,14 +535,17 @@ func HTTPGet(url string, headers map[string]string) ([]byte, error) {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 300 {
-		return b, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return b, retryAfter(resp.Header), fmt.Errorf("HTTP 429 from %s", url)
 	}
-	return b, err
+	if resp.StatusCode >= 300 {
+		return b, 0, fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
+	}
+	return b, 0, err
 }
 
 // Download fetches url to dest with retries and resume (Range). Returns the sha256 of the file.

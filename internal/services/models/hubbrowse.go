@@ -26,6 +26,7 @@ var hubKinds = []struct{ key, label, help string }{
 	{"vllm", "vLLM models", "Chat models in their Hugging Face format (FP16, FP8, AWQ), run by Lemonade's vLLM backend. Lemonade downloads them. Needs vLLM turned on in setup."},
 	{"stt", "Speech to text models", "Whisper models in whisper.cpp format (ggml-*.bin), run by Lemonade's whisper.cpp backend."},
 	{"tts", "Voice models", "Kokoro voices in the layout Lemonade's Kokoro backend reads: index.json, kokoro-*.onnx and voices-*.bin (the layout of its built-in voice)."},
+	{hubEngineKind, "Lemonade engine models", "The chat models of Lemonade's own registry for the engines installed in setup (Gufo, Loom, Halogen, DS4, ROCm FPX, Strata): Loom packages, Halogen's .hgn builds, the GGUFs DS4 and Gufo pin. Lemonade downloads and runs them, on the iGPU. PUBLISHER is the engine; Enter on it shows one engine's models."},
 }
 
 func hubKindLabel(k string) string {
@@ -54,6 +55,8 @@ type hubModel struct {
 	Base                                            []string // the models it is built from (base_model)
 	Files                                           []string // speech models: the files that are builds
 	Official                                        bool     // the publisher made the model (it is the base model's account, or there is none)
+	Recipe, Checkpoint                              string   // Lemonade engine models: the recipe and what Lemonade downloads
+	Labels                                          []string // Lemonade engine models: Lemonade's labels (chat, vision, tool-calling, ...)
 }
 
 type hubJSON struct {
@@ -296,6 +299,9 @@ func hubQuery(kind, author string, skip int) string {
 // account), most downloaded first with the makers' own repos first, at most hubMax. Up to 3,000 repos per
 // account are looked at.
 func hubList(e *env.Env, kind string, authors []string) ([]hubModel, error) {
+	if kind == hubEngineKind { // Lemonade's registry, not Hugging Face; the "publishers" are the engines
+		return engineRegistry(e, authors)
+	}
 	if len(authors) == 0 {
 		authors = []string{""}
 	}
@@ -462,6 +468,9 @@ type hubDetail struct {
 
 // hubDetails reads a model's repo: its files (the builds), the model card and the start of the README.
 func hubDetails(e *env.Env, kind string, m hubModel) (*hubDetail, error) {
+	if kind == hubEngineKind {
+		return engineDetail(m), nil
+	}
 	d := &hubDetail{Model: m}
 	files, err := hfList(m.ID)
 	if err != nil {
@@ -637,6 +646,8 @@ func hubAdd(e *env.Env, kind string, d *hubDetail, b hubBuild, taken map[string]
 		return config.Model{ID: uniq(base), Type: "tts", Family: "Kokoro", Description: desc("voice"),
 			Pull: name, PullRepo: m.ID, Recipe: "kokoro", SizeGB: int(math.Ceil(b.SizeGB)),
 			Notes: "Added by the update check; not tested on this machine. Lemonade's Kokoro backend downloads and runs it."}, nil
+	case hubEngineKind:
+		return engineEntry(m, taken), nil
 	}
 	return config.Model{}, fmt.Errorf("unknown kind %s", kind)
 }

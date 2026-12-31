@@ -337,6 +337,20 @@ model_catalog:
       ledger_min: 39
       plan_min: 36
       coding_min: 87
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 564.6822758484637
+      rocm_tg: 24.202371151681174
+      rocm_cached_s: 0.086394881
+      rocm_pp_32k: 538.2173792675678
+      vulkan_pp: 586.2930650637992
+      vulkan_tg: 27.256955794115434
+      vulkan_cached_s: 0.098574339
+      vulkan_pp_32k: 528.4491374340784
+      fastest: vulkan
+      minutes: 5
   - id: unsloth-flashnext-iq4xs
     description: 'Qwen3.8-Flash-Next IQ4_XS: same model, smaller file (94 GB)'
     type: chat
@@ -410,6 +424,20 @@ model_catalog:
       winogrande: 73.75
       minutes: 7
       estimated: true
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 280.43968432919957
+      rocm_tg: 32.98489600996144
+      rocm_cached_s: 0.167717671
+      rocm_pp_32k: 227.41666058913296
+      vulkan_pp: 383.98823588237093
+      vulkan_tg: 34.785368839049184
+      vulkan_cached_s: 0.133463316
+      vulkan_pp_32k: 303.6088335869232
+      fastest: vulkan
+      minutes: 6
   - id: unsloth-qwen4-35b
     description: 'Qwen4-35B-A3B Q4_K_XL: MoE 3B active, very fast, 1M ctx, vision, MTP'
     type: chat
@@ -460,14 +488,19 @@ model_catalog:
       plan_min: 11
       coding_min: 7
     bench:
-      date: "2026-12-10"
+      date: "2026-12-28"
       device: Vulkan0
-      rocm_pp: 1170.165967
-      rocm_tg: 40.858214
-      vulkan_pp: 1251.17614
-      vulkan_tg: 45.541828
+      rocm_pp: 1241.3687562543278
+      rocm_tg: 95.54527614450923
+      vulkan_pp: 1186.7208658730467
+      vulkan_tg: 104.65279799066627
       fastest: vulkan
-      minutes: 1
+      minutes: 2
+      method: api
+      rocm_cached_s: 0.070957387
+      rocm_pp_32k: 1157.664791686187
+      vulkan_cached_s: 0.056328602
+      vulkan_pp_32k: 1046.280654224967
   - id: unsloth-qwen4-35b-a3b-ud-q8_k_xl
     description: 'Qwen4-35B-A3B Q8_K_XL: near-lossless build of Qwen4-35B (MoE 3B active, 1M ctx, vision, MTP)'
     type: chat
@@ -502,14 +535,19 @@ model_catalog:
       backend: vulkan
       args: -lzm on
     bench:
-      date: "2026-12-12"
+      date: "2026-12-28"
       device: Vulkan0
-      vulkan_pp: 692.439175
-      vulkan_tg: 30.217776
+      vulkan_pp: 616.5991732045272
+      vulkan_tg: 53.19330196590808
       fastest: rocm
-      minutes: 1
-      rocm_pp: 1112.831246
-      rocm_tg: 27.608118
+      minutes: 3
+      rocm_pp: 1087.399593799802
+      rocm_tg: 51.96992403052746
+      method: api
+      rocm_cached_s: 0.08574446
+      rocm_pp_32k: 1037.967557447676
+      vulkan_cached_s: 0.093651375
+      vulkan_pp_32k: 587.3504416020234
     rank: "1"
     eval:
       date: "2026-12-12"
@@ -569,6 +607,20 @@ model_catalog:
       winogrande: 68.75
       minutes: 2
       estimated: true
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 2017.2785511457164
+      rocm_tg: 74.48798241152515
+      rocm_cached_s: 0.06995336
+      rocm_pp_32k: 1308.0857441480707
+      vulkan_pp: 2237.404114026815
+      vulkan_tg: 74.0897238131897
+      vulkan_cached_s: 0.065679727
+      vulkan_pp_32k: 1627.4604379124357
+      fastest: vulkan
+      minutes: 1
   - id: unsloth-glm53-flash
     description: 'GLM-5.3-Flash Q2_K_XL: thorough reasoning (slow, ~18 t/s)'
     type: chat
@@ -614,6 +666,20 @@ model_catalog:
       winogrande: 72.75
       minutes: 26
       estimated: true
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 187.75718732424954
+      rocm_tg: 30.128365667974112
+      rocm_cached_s: 0.180268513
+      rocm_pp_32k: 201.02358109487778
+      vulkan_pp: 196.17311522906985
+      vulkan_tg: 23.84363493234089
+      vulkan_cached_s: 0.174828146
+      vulkan_pp_32k: 107.97965925251978
+      fastest: rocm
+      minutes: 12
   - id: unsloth-gemma4-31b
     description: 'Gemma 4 31B: short, accurate answers, vision'
     type: chat
@@ -659,6 +725,20 @@ model_catalog:
       winogrande: 63.5
       minutes: 6
       estimated: true
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 271.15563426987774
+      rocm_tg: 9.79404125938822
+      rocm_cached_s: 0.311617128
+      rocm_pp_32k: 167.1976222739571
+      vulkan_pp: 303.71375499490347
+      vulkan_tg: 10.596022104295487
+      vulkan_cached_s: 0.288836361
+      vulkan_pp_32k: 207.41462020399726
+      fastest: vulkan
+      minutes: 9
   - id: unsloth-gpt-oss-120b
     description: 'gpt-oss-120b: fast big model for chat and drafts, not for data-safety work'
     type: chat
@@ -703,6 +783,20 @@ model_catalog:
       winogrande: 71.25
       minutes: 4
       estimated: true
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 1099.530688741442
+      rocm_tg: 53.16893056926894
+      rocm_cached_s: 0.09098196
+      rocm_pp_32k: 761.6984289553842
+      vulkan_pp: 1134.9276614973164
+      vulkan_tg: 55.57299447699951
+      vulkan_cached_s: 0.087534837
+      vulkan_pp_32k: 895.7101986097796
+      fastest: vulkan
+      minutes: 3
   - id: ista-daslab-dsv41-coder
     description: 'DeepSeek-V4.1 Flash Coder (expert-pruned IQ2_XXS): deep code and data audits; 1M context; 110 GB Engram table stays on SSD'
     type: chat
@@ -756,6 +850,20 @@ model_catalog:
       ledger_min: 39
       plan_min: 106
       coding_min: 842
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 279.7080643456836
+      rocm_tg: 19.260441190499908
+      rocm_cached_s: 0.109021781
+      rocm_pp_32k: 312.62390944748233
+      vulkan_pp: 321.6407927249725
+      vulkan_tg: 21.414297222080485
+      vulkan_cached_s: 0.114609137
+      vulkan_pp_32k: 144.44809313841003
+      fastest: vulkan
+      minutes: 12
   - id: unsloth-mistral-small-4
     description: 'Mistral Small 4 119B Q4_K_XL: fast (~23 t/s), 1M context'
     type: chat
@@ -794,6 +902,20 @@ model_catalog:
       ledger_min: 3
       plan_min: 3
       coding_min: 6
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 562.776254915968
+      rocm_tg: 32.790740509706445
+      rocm_cached_s: 0.042962529
+      rocm_pp_32k: 219.31979026748627
+      vulkan_pp: 561.9983985001554
+      vulkan_tg: 36.579047464457595
+      vulkan_cached_s: 0.038078664
+      vulkan_pp_32k: 280.75106755349407
+      fastest: vulkan
+      minutes: 7
   - id: unsloth-qwen35-122b
     description: 'Qwen3.5-122B-A10B Q4_K_XL: older Qwen'
     type: chat
@@ -880,6 +1002,20 @@ model_catalog:
       ledger_min: 65
       plan_min: 55
       coding_min: 52
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 223.01204290861224
+      rocm_tg: 15.865944667022163
+      rocm_cached_s: 0.116786898
+      rocm_pp_32k: 229.303350940959
+      vulkan_pp: 272.0767567795137
+      vulkan_tg: 17.968927232583056
+      vulkan_cached_s: 0.12117664
+      vulkan_pp_32k: 180.84108626317843
+      fastest: vulkan
+      minutes: 10
   - id: unsloth-dsv4-flash-iq3xxs
     description: 'DeepSeek-V4-Flash IQ3_XXS: 1M context, ~15 t/s'
     type: chat
@@ -953,6 +1089,20 @@ model_catalog:
       minutes: 89
       ledger_min: 41
       coding_min: 47
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 300.99678253474013
+      rocm_tg: 19.7995113851831
+      rocm_cached_s: 0.102037383
+      rocm_pp_32k: 348.7078626291669
+      vulkan_pp: 301.7270571589305
+      vulkan_tg: 21.792876079066595
+      vulkan_cached_s: 0.11136461
+      vulkan_pp_32k: 129.10184009769574
+      fastest: vulkan
+      minutes: 13
   - id: ista-daslab-dsv41-iq2xxs
     description: 'DeepSeek-V4.1-Flash IQ2_XXS (unpruned): needs both GPUs, 98k context'
     type: chat
@@ -1020,6 +1170,21 @@ model_catalog:
     options:
       ctx: 1048576
       backend: vulkan
+    eval:
+      date: "2026-12-09"
+      score: 0
+      ledger_found: 0
+      ledger_wrong: 0
+      ledger_skipped: request failed
+      plan_found: 0
+      plan_wrong: 0
+      plan_skipped: request failed
+      coding_first: 0
+      coding_final: 0
+      coding_total: 145
+      minutes: 6
+      coding_min: 6
+      incomplete: 22 request(s) failed with server errors (notes in the JSON file)
   - id: huihui-ai-abl-flashnext-q4kxl
     description: 'ABLITERATED Qwen3.8-Flash-Next Q4_K_XL (huihui-ai v2): safety refusals removed'
     type: chat
@@ -1070,6 +1235,20 @@ model_catalog:
       ledger_min: 44
       plan_min: 49
       coding_min: 98
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 590.0299758947552
+      rocm_tg: 24.261212897639858
+      rocm_cached_s: 0.11140522
+      rocm_pp_32k: 537.7939663175958
+      vulkan_pp: 584.7433970435773
+      vulkan_tg: 27.260554892854305
+      vulkan_cached_s: 0.103591853
+      vulkan_pp_32k: 526.750767358871
+      fastest: vulkan
+      minutes: 5
   - id: huihui-ai-abl-flashnext-iq4xs
     description: 'ABLITERATED Qwen3.8-Flash-Next IQ4_XS (huihui-ai v2): safety refusals removed'
     type: chat
@@ -1153,6 +1332,20 @@ model_catalog:
       ledger_min: 55
       plan_min: 49
       coding_min: 117
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan0
+      rocm_pp: 316.08766753958525
+      rocm_tg: 35.31468000899421
+      rocm_cached_s: 0.194307797
+      rocm_pp_32k: 251.54177495410434
+      vulkan_pp: 379.416603658531
+      vulkan_tg: 39.38969362511659
+      vulkan_cached_s: 0.123600497
+      vulkan_pp_32k: 302.8567922996804
+      fastest: vulkan
+      minutes: 6
   - id: unsloth-qwen35-4b-helper
     description: 'Qwen3.5-4B (MTP) helper: small, fast, vision; thinking off. Titles, summaries and subagent work next to the big model'
     type: chat
@@ -1184,19 +1377,47 @@ model_catalog:
       args: --reasoning off --spec-type draft-mtp
     rank: "15"
     eval:
-      date: "2026-12-09"
-      score: 23.1
-      ledger_found: 0
-      ledger_wrong: 0
-      ledger_skipped: context 32768 is below 40000
+      date: "2026-12-27"
+      score: 3.8
+      ledger_found: 14
+      ledger_wrong: 403
       plan_found: 0
       plan_wrong: 0
-      plan_skipped: context 32768 is below 66679
-      coding_first: 52
-      coding_final: 67
-      coding_total: 145
-      minutes: 3
-      coding_min: 3
+      coding_first: 0
+      coding_final: 4
+      coding_total: 52
+      minutes: 4
+      coding_min: 1
+      ledger_min: 4
+      mode: quick
+    bench:
+      date: "2026-12-28"
+      method: api
+      device: Vulkan1
+      rocm_pp: 5558.368945998691
+      rocm_tg: 196.14543571103488
+      rocm_cached_s: 0.069781152
+      rocm_pp_32k: 4557.944476309095
+      vulkan_pp: 3757.802756816713
+      vulkan_tg: 180.73964877202943
+      vulkan_cached_s: 0.071183034
+      vulkan_pp_32k: 4480.448928015524
+      fastest: rocm
+      minutes: 1
+    helper_eval:
+      date: "2026-12-27"
+      score: 69.2
+      tools: 20
+      explore: 6.7
+      code: 7.5
+      json: 10
+      title: 5
+      vision: 20
+      has_vision: true
+      seconds: 0.63
+      tps: 140
+      device: ROCm1
+      minutes: 1
   - id: lemonade-qwen36-35b-fp8-vllm
     description: 'Qwen3.6-35B-A3B FP8 on vLLM (MoE, vision, tools): needs vLLM (setup, Optional)'
     type: chat
@@ -1239,6 +1460,16 @@ model_catalog:
     notes: 'Lemonade FastFlowLM model; it runs on the NPU, not the GPU (system memory, not the GPU memory limit). Not measured on this tool yet.'
     options:
       ctx: 32768
+    bench:
+      date: "2026-12-28"
+      method: api
+      engines:
+        - engine: flm
+          pp: 1258.207220159745
+          tg: 12.121425064947092
+          cached_s: 3.601300571
+          notes: '32k prompt not run: context 32768'
+      minutes: 1
   - id: lemonade-qwen3.8-flash-next-halogen
     description: 'Qwen3.8-Flash-Next on Halogen (its own .hgn build, vision, tools): needs the halogen engine (setup, Optional)'
     type: chat
@@ -1269,6 +1500,16 @@ model_catalog:
     abilities:
       - vision
       - tools
+    bench:
+      date: "2026-12-28"
+      method: api
+      engines:
+        - engine: halogen
+          pp: 2739.92236488504
+          tg: 156.09756097560975
+          cached_s: 0.016145605
+          pp_32k: 2843.252253364613
+      minutes: 1
   - id: lemonade-deepseek-v4-flash-iq2xxs-ds4
     description: 'DeepSeek-V4-Flash IQ2_XXS on DS4 (with DSpark draft, tools): needs the ds4 engine (setup, Optional)'
     type: chat
@@ -1396,6 +1637,16 @@ model_catalog:
     abilities:
       - vision
       - tools
+    bench:
+      date: "2026-12-28"
+      method: api
+      engines:
+        - engine: loom
+          pp: 3361.762481600731
+          tg: 235.3496959301387
+          cached_s: 1.076440512
+          pp_32k: 3682.385641766411
+      minutes: 0
   - id: lemonade-qwen4-35b-a3b-ud-q8_k_xl-loom
     description: 'Qwen4-35B-A3B UD-Q8_K_XL on Loom (its own package, MTP, vision, tools): needs the loom engine (setup, Optional)'
     type: chat
@@ -1411,6 +1662,16 @@ model_catalog:
     abilities:
       - vision
       - tools
+    bench:
+      date: "2026-12-28"
+      method: api
+      engines:
+        - engine: loom
+          pp: 2596.5977041980873
+          tg: 73.19757746358127
+          cached_s: 0.307425414
+          pp_32k: 2437.004494547941
+      minutes: 1
   - id: lemonade-lfm2.5-24b-a2b-loom
     description: 'LFM2.5-24B-A2B on Loom (its own package, tools): needs the loom engine (setup, Optional)'
     type: chat
@@ -1454,6 +1715,26 @@ model_catalog:
       ctx: 65536
     abilities:
       - tools
+    bench:
+      date: "2026-12-28"
+      method: api
+      engines:
+        - engine: loom
+          pp: 2295.9260908747397
+          tg: 59.3440538924306
+          cached_s: 0.17675958
+          pp_32k: 854.1768761890103
+      minutes: 1
+    helper_eval:
+      date: "2026-12-28"
+      score: 71.9
+      tools: 20
+      explore: 10
+      code: 12.5
+      json: 10
+      title: 5
+      seconds: 1.65
+      minutes: 1
   - id: lemonade-qwen3.8-flash-next-unsloth-ud-q4_k_xl-strata
     description: 'Qwen3.8-Flash-Next UD-Q4_K_XL on Strata (experts streamed from the SSD, tools): needs the strata engine (setup, Optional)'
     type: chat
@@ -1521,6 +1802,25 @@ model_catalog:
     ram_gib: 15
     generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
     notes: 'Files and settings from ComfyUI''s own template (image_z_image_turbo: res_multistep, simple, shift 3, cfg 1). bf16 diffusion model (12 GB); comfy-org-z-image-turbo-int8 is the int8 build.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: egpu
+          first_s: 10
+          seconds: 7.1
+          vram_gib: 15.2
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo
+        - where: igpu
+          first_s: 20.3
+          seconds: 19.1
+          vram_gib: 20
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo
+      minutes: 2
   - id: comfy-org-z-image-turbo-int8
     description: 'Z-Image Turbo int8 (int8_convrot diffusion model, fp8 text encoder) in ComfyUI: half the size and memory of the bf16 build'
     type: image
@@ -1538,6 +1838,25 @@ model_catalog:
     ram_gib: 9
     generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
     notes: 'Files from ComfyUI''s own template (image_z_image_turbo_int8); the same settings as the bf16 build. ComfyUI #15084 (black images from int8_convrot diffusion models on gfx1201) is closed; tested with ComfyUI 0.50: normal images on the RX 9070 XT (5.1 s per image, bf16 7.1 s) and the iGPU (18.2 s).'
+    bench:
+      date: "2026-12-28"
+      method: media
+      media:
+        - where: egpu
+          first_s: 8
+          seconds: 5.1
+          vram_gib: 11.9
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo-int8
+        - where: igpu
+          first_s: 19.2
+          seconds: 18.2
+          vram_gib: 11.9
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo-int8
+      minutes: 2
   - id: comfy-org-z-image-turbo-heretic
     description: 'Z-Image Turbo in ComfyUI with an abliterated text encoder (qwen3-4b-heretic): fewer refused prompts; same image model'
     type: image
@@ -1555,6 +1874,25 @@ model_catalog:
     ram_gib: 15
     generation: {width: 1024, height: 1024, steps: 8, cfg: 1}
     notes: 'The refusals of an image model are in its text encoder (a small chat model); DreamFast/qwen3-4b-heretic is Qwen3-4B abliterated with Heretic, made as a drop-in encoder for Z-Image and FLUX.2 Klein 4B. The diffusion model and VAE are the ones of comfy-org-z-image-turbo (downloaded once).'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: egpu
+          first_s: 11
+          seconds: 7.1
+          vram_gib: 15.1
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo-heretic
+        - where: igpu
+          first_s: 20
+          seconds: 19.1
+          vram_gib: 20.1
+          size: 1024x1024
+          steps: 8
+          files: /var/lib/llm-provision/bench/media/comfy-org-z-image-turbo-heretic
+      minutes: 2
   - id: comfy-org-flux2-klein-4b
     description: 'FLUX.2 [klein] 4B distilled (Black Forest Labs, Apache 2.0) in ComfyUI: fast images in 4 steps'
     type: image
@@ -1572,6 +1910,25 @@ model_catalog:
     ram_gib: 11
     generation: {width: 1024, height: 1024, steps: 4, cfg: 1}
     notes: 'Files and settings from ComfyUI''s own template (image_flux2_klein_text_to_image, distilled: euler, Flux2Scheduler 4 steps, cfg 1). Its text encoder is the same file as Z-Image Turbo''s (same hash).'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: egpu
+          first_s: 8.1
+          seconds: 4
+          vram_gib: 15.4
+          size: 1024x1024
+          steps: 4
+          files: /var/lib/llm-provision/bench/media/comfy-org-flux2-klein-4b
+        - where: igpu
+          first_s: 11
+          seconds: 10.1
+          vram_gib: 15.8
+          size: 1024x1024
+          steps: 4
+          files: /var/lib/llm-provision/bench/media/comfy-org-flux2-klein-4b
+      minutes: 1
   - id: comfy-org-flux2-klein-4b-heretic
     description: 'FLUX.2 [klein] 4B in ComfyUI with an abliterated text encoder (qwen3-4b-heretic): fewer refused prompts; same image model'
     type: image
@@ -1589,6 +1946,25 @@ model_catalog:
     ram_gib: 11
     generation: {width: 1024, height: 1024, steps: 4, cfg: 1}
     notes: 'As comfy-org-flux2-klein-4b with DreamFast/qwen3-4b-heretic as the text encoder (shared with comfy-org-z-image-turbo-heretic).'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: egpu
+          first_s: 7.3
+          seconds: 4
+          vram_gib: 15.4
+          size: 1024x1024
+          steps: 4
+          files: /var/lib/llm-provision/bench/media/comfy-org-flux2-klein-4b-heretic
+        - where: igpu
+          first_s: 11
+          seconds: 10
+          vram_gib: 15.8
+          size: 1024x1024
+          steps: 4
+          files: /var/lib/llm-provision/bench/media/comfy-org-flux2-klein-4b-heretic
+      minutes: 1
   - id: comfy-org-wan2.2-ti2v-5b
     description: 'Wan 2.2 TI2V 5B (Alibaba, Apache 2.0) in ComfyUI: text to video, 720p, 24 fps'
     type: video
@@ -1606,6 +1982,25 @@ model_catalog:
     ram_gib: 15
     generation: {width: 1280, height: 704, steps: 20, cfg: 5, frames: 49, fps: 24, negative: '色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走'}
     notes: 'Files and settings from ComfyUI''s own template (video_wan2_2_5B_ti2v without a start image: uni_pc, simple, shift 8, 20 steps, cfg 5, its Chinese negative prompt). The template makes 121 frames (5 s); the default here is 49 (2 s) to keep a clip in minutes; a request can ask for more. The VAE decodes in tiles (VAEDecodeTiled 512 px, 32 frames): the template''s VAEDecode asked for 18.6 GiB at 1280x704x49 and ran out of memory on the 16 GB RX 9070 XT.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: egpu
+          first_s: 98.4
+          seconds: 93.1
+          vram_gib: 15
+          size: 1280x704x49
+          steps: 20
+          files: /var/lib/llm-provision/bench/media/comfy-org-wan2.2-ti2v-5b
+        - where: igpu
+          first_s: 376.6
+          seconds: 369.4
+          vram_gib: 22.2
+          size: 1280x704x49
+          steps: 20
+          files: /var/lib/llm-provision/bench/media/comfy-org-wan2.2-ti2v-5b
+      minutes: 16
   # Lemonade's image engines (setup, Optional: TheNoise, stable-diffusion.cpp): registry models Lemonade downloads and
   # runs; its API (/api/v1/images/generations, /videos) and MCP server serve them.
   - id: lemonade-z-image-turbo-thenoise
@@ -1618,6 +2013,16 @@ model_catalog:
     size_gb: 21
     ram_gib: 15
     notes: 'Lemonade registry model; the same files as comfy-org-z-image-turbo, in Lemonade''s own cache. Defaults: 1024x1024, 8 steps, cfg 1.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: thenoise
+          first_s: 40.4
+          seconds: 12.2
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-z-image-turbo-thenoise
+      minutes: 1
   - id: lemonade-flux2-klein-4b-thenoise
     description: 'FLUX.2 [klein] 4B on TheNoise (images and editing): needs the thenoise engine (setup, Optional)'
     type: image
@@ -1628,6 +2033,16 @@ model_catalog:
     size_gb: 17
     ram_gib: 11
     notes: 'Lemonade registry model. Defaults: 1024x1024, 4 steps, cfg 1.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: thenoise
+          first_s: 30.7
+          seconds: 7.9
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-flux2-klein-4b-thenoise
+      minutes: 1
   - id: lemonade-qwen-image-2.1-turbo-thenoise
     description: 'Qwen-Image 2.1 Turbo INT8 on TheNoise (images and editing, strong text rendering): needs the thenoise engine (setup, Optional)'
     type: image
@@ -1638,6 +2053,21 @@ model_catalog:
     size_gb: 17
     ram_gib: 18
     notes: 'Lemonade registry model (int8_convrot files). Defaults: 1440x1440, 8 steps, cfg 1.'
+    bench:
+      date: "2026-12-28"
+      method: media
+      media:
+        - where: egpu
+          first_s: 18.5
+          seconds: 15
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-qwen-image-2.1-turbo-thenoise
+        - where: igpu
+          first_s: 50.1
+          seconds: 43.1
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-qwen-image-2.1-turbo-thenoise
+      minutes: 5
   - id: lemonade-krea-2-turbo-thenoise
     description: 'Krea 2 Turbo on TheNoise (images and editing): needs the thenoise engine (setup, Optional)'
     type: image
@@ -1648,6 +2078,16 @@ model_catalog:
     size_gb: 35
     ram_gib: 36
     notes: 'Lemonade registry model (bf16). Defaults: 1024x1024, 8 steps, cfg 1.'
+    bench:
+      date: "2026-12-28"
+      method: media
+      media:
+        - where: igpu
+          first_s: 39
+          seconds: 33.5
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-krea-2-turbo-thenoise
+      minutes: 3
   - id: lemonade-wan2.2-ti2v-5b-turbo-thenoise
     description: 'Wan 2.2 TI2V 5B Turbo INT8 on TheNoise (text or image to video, 4 steps): needs the thenoise engine (setup, Optional)'
     type: video
@@ -1668,6 +2108,16 @@ model_catalog:
     size_gb: 40
     ram_gib: 44
     notes: 'Lemonade registry model (int8_convrot, Gemma 4 12B text encoder, audio VAE). Defaults: 768x512, 33 frames at 24 fps, 8 steps. Too big for the 16 GB external GPU: the iGPU.'
+    bench:
+      date: "2026-12-28"
+      method: media
+      media:
+        - where: igpu
+          first_s: 36
+          seconds: 21
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-ltx-2.5-22b-thenoise
+      minutes: 2
   - id: lemonade-z-image-turbo-sdcpp
     description: 'Z-Image Turbo on stable-diffusion.cpp (Lemonade''s sd-cpp): needs the sd-cpp engine (setup, Optional)'
     type: image
@@ -1678,6 +2128,16 @@ model_catalog:
     size_gb: 21
     ram_gib: 15
     notes: 'Lemonade registry model; the same files as comfy-org-z-image-turbo. Defaults: 1024x1024, 9 steps, cfg 1.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: sd-cpp
+          first_s: 18.7
+          seconds: 16.3
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-z-image-turbo-sdcpp
+      minutes: 1
   - id: lemonade-flux2-klein-4b-sdcpp
     description: 'FLUX.2 [klein] 4B on stable-diffusion.cpp: needs the sd-cpp engine (setup, Optional)'
     type: image
@@ -1688,6 +2148,16 @@ model_catalog:
     size_gb: 17
     ram_gib: 11
     notes: 'Lemonade registry model. Defaults: 1024x1024, 4 steps, cfg 1.'
+    bench:
+      date: "2026-12-27"
+      method: media
+      media:
+        - where: sd-cpp
+          first_s: 7.1
+          seconds: 3.2
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-flux2-klein-4b-sdcpp
+      minutes: 0
   - id: lemonade-qwen-image-2512-sdcpp
     description: 'Qwen-Image 2512 GGUF Q5_0 on stable-diffusion.cpp (20B image model in GGUF): needs the sd-cpp engine (setup, Optional)'
     type: image
@@ -1698,3 +2168,18 @@ model_catalog:
     size_gb: 20
     ram_gib: 22
     notes: 'Lemonade registry model (unsloth Q5_0, Qwen2.5-VL-7B Q4_K_XL text encoder; Lemonade runs it with --diffusion-fa --offload-to-cpu). Defaults: 512x512, 20 steps, cfg 2.5.'
+    bench:
+      date: "2026-12-28"
+      method: media
+      media:
+        - where: egpu
+          first_s: 22.5
+          seconds: 13.5
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-qwen-image-2512-sdcpp
+        - where: igpu
+          first_s: 52.6
+          seconds: 44.1
+          size: model default
+          files: /var/lib/llm-provision/bench/media/lemonade-qwen-image-2512-sdcpp
+      minutes: 4

@@ -29,8 +29,8 @@ type ManModel struct {
 	Output     int
 	Vision     bool
 	Uncensored bool
-	Helper     bool // user.Helper, the server's fixed name for the main helper of the loaded model: titles, summaries (subagents without user.Agent)
-	Agent      bool // user.Agent, the server's fixed name for the agent helper of the loaded model: the helper and explore subagents
+	Helper     bool // user.Helper, the server's fixed name for the main helper of the loaded model: session titles (everything else without user.Agent)
+	Agent      bool // user.Agent, the server's fixed name for the agent helper of the loaded model: the helper, explore and general subagents, session summaries
 	Router     bool // a Lemonade vision router (collection.router): images go to a vision model
 }
 
@@ -297,9 +297,9 @@ func Run(o *Options) {
 	fmt.Printf("\nDone: %d models, default lemonade/%s.\n", len(mods), def)
 	if h := helperID(mods); h != "" {
 		if a := agentID(mods); a != "" {
-			fmt.Printf("Helper: lemonade/%s (titles and summaries); agent helper: lemonade/%s (subagents \"helper\" and \"explore\").\n", h, a)
+			fmt.Printf("Agent helper: lemonade/%s (subagents \"helper\", \"explore\" and \"general\", session summaries); helper: lemonade/%s (session titles).\n", a, h)
 		} else {
-			fmt.Printf("Helper: lemonade/%s (subagents \"helper\" and \"explore\", titles and summaries).\n", h)
+			fmt.Printf("Helper: lemonade/%s (subagents \"helper\", \"explore\" and \"general\", session summaries and titles).\n", h)
 		}
 	}
 	fmt.Printf("Lemonade MCP server: %s (voice, speech to text, Lemonade's image models).\n", mcpURL(url))
@@ -446,9 +446,10 @@ func agentID(mods []ManModel) string {
 	return ""
 }
 
-// agents gives the agent helper (user.Agent; the main helper when the server has none) the "helper" subagent and
-// OpenCode's explore subagent (codebase searches), and the main helper OpenCode's hidden title and summary agents
-// (nil without a helper).
+// agents puts the subagent work on the agent helper (user.Agent; the main helper when the server has none): the
+// "helper" subagent, OpenCode's explore and general subagents and its hidden summary agent. Only the session title,
+// a few words, stays on the main helper (user.Helper). Compaction stays on the chat model: it reads the whole
+// session, which is longer than a helper's context. nil without a helper.
 func agents(mods []ManModel) map[string]any {
 	h := helperID(mods)
 	if h == "" {
@@ -464,9 +465,10 @@ func agents(mods []ManModel) map[string]any {
 			"mode":        "subagent",
 			"model":       sub,
 		},
-		"title":   map[string]any{"model": ref},
-		"summary": map[string]any{"model": ref},
 		"explore": map[string]any{"model": sub},
+		"general": map[string]any{"model": sub},
+		"summary": map[string]any{"model": sub},
+		"title":   map[string]any{"model": ref},
 	}
 }
 

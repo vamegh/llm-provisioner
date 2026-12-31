@@ -29,8 +29,8 @@
 - Keep answers short and plain.
 
 ## 7. Delegate cheap work to the helper model
-- The `helper` subagent runs the server's agent helper (`user.Agent`, a model chosen for subagent work; by default the same model as the main helper, `user.Helper`, which keeps chat titles and summaries). Delegate mechanical, high-volume tasks to it: searching and reading files, exploring directories, summarizing files or logs, formatting, boilerplate, simple single-file edits, quick lookups.
-- The `explore` subagent also runs on the agent helper; use it for codebase searches.
+- The `helper` subagent runs the server's agent helper (`user.Agent`, a model chosen for subagent work; by default the same model as the main helper, `user.Helper`, which writes the session titles). Delegate mechanical, high-volume tasks to it: searching and reading files, exploring directories, summarizing files or logs, formatting, boilerplate, simple single-file edits, quick lookups.
+- The `explore` and `general` subagents also run on the agent helper; use `explore` for codebase searches.
 - Keep for the main model: complex reasoning, planning, architecture and multi-step refactors.
 - When delegating, give the helper a focused task and check its result yourself if it matters.
 
